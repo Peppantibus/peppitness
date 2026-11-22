@@ -54,7 +54,8 @@
     "backup:cloud": "node scripts/backup-cloud.mjs",
     "backup:restore-check": "node scripts/restore-check.mjs",
     "verify:release": "npm audit --audit-level=high && npm run lint && npm test && npm run test:infra && npm run build:pwa",
-    "build:pwa": "npm run typecheck && vite build --config vite.pwa.config.mjs"
+    "build:pwa": "npm run typecheck && vite build --config vite.pwa.config.mjs",
+    "test:backup:local": "node --test tests/restore-check.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.117.2",

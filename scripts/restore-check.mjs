@@ -34,12 +34,18 @@ function pullImage() {
   throw new Error(`download immagine non riuscito da nessun registro: ${result.pullErrors.at(-1)}`)
 }
 
-for (const f of manifest.files) {
-  const hash = createHash('sha256').update(readFileSync(join(dir, f.file))).digest('hex')
-  if (hash !== f.sha256) { result.hashes = `MISMATCH ${f.file}`; }
-}
-
 try {
+  const dumpFiles = ['schema-auth.sql', 'schema.sql', 'data-auth.sql', 'data-app.sql']
+  for (const file of dumpFiles) {
+    const entry = manifest.files.find(f => f.file === file)
+    if (!entry) throw new Error(`File assente nel manifest: ${file}`)
+    const hash = createHash('sha256').update(readFileSync(join(dir, file))).digest('hex')
+    if (hash !== entry.sha256) {
+      result.hashes = `MISMATCH ${file}`
+      throw new Error(`Hash errato: ${file}`)
+    }
+    if (file.startsWith('data-') && !Object.keys(entry.rows ?? {}).length) throw new Error(`Conteggi mancanti: ${file}`)
+  }
   result.image = pullImage()
   const run = docker(['run', '-d', '--name', name, '-e', 'POSTGRES_PASSWORD=restore-test-only', result.image])
   if (run.status !== 0) throw new Error(`avvio container: ${run.stderr}`)
@@ -49,32 +55,55 @@ try {
     if (!ready) spawnSync(process.platform === 'win32' ? 'ping' : 'sleep', process.platform === 'win32' ? ['-n', '3', '127.0.0.1'] : ['2'])
   }
   if (!ready) throw new Error('Postgres non pronto')
-  const psql = (args, input) => docker(['exec', '-i', name, 'psql', '-U', 'supabase_admin', '-h', '127.0.0.1', '-d', 'postgres', ...args], input ? { input } : {})
+  function psql(step, args, input) {
+    const run = docker(['exec', '-i', name, 'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'supabase_admin', '-h', '127.0.0.1', '-d', 'postgres', ...args], { input })
+    if (run.status !== 0) {
+      result.errors[step] = 1
+      result.errors[`${step}:first`] = (run.stderr || '').trim().split('\n').slice(-5)
+      throw new Error(`Comando PostgreSQL fallito: ${step}`)
+    }
+    return run.stdout.trim()
+  }
+
+  function count(step, sql) {
+    const value = psql(step, ['-At', '-c', sql])
+    if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw new Error(`Conteggio non valido: ${step}`)
+    return Number(value)
+  }
 
   // L'immagine include uno schema auth parziale: va azzerato per ripristinare quello del backup.
-  psql(['-q', '-c', 'drop schema if exists auth cascade'])
-  for (const file of ['schema-auth.sql', 'schema.sql', 'data-auth.sql', 'data-app.sql']) {
-    const out = psql(['-q', '-v', 'ON_ERROR_STOP=0'], readFileSync(join(dir, file), 'utf8'))
-    const errs = (out.stderr || '').split('\n').filter((l) => /ERROR:/.test(l))
-    result.errors[file] = errs.length
-    if (errs.length) result.errors[`${file}:first`] = errs.slice(0, 5)
+  psql('preparazione', ['-q', '-c', 'drop schema if exists auth cascade'])
+  for (const file of dumpFiles) {
+    psql(file, ['-q'], readFileSync(join(dir, file), 'utf8'))
+    result.errors[file] = 0
   }
 
   for (const f of manifest.files.filter((x) => x.rows)) {
     for (const [table, expected] of Object.entries(f.rows)) {
-      const q = psql(['-At', '-c', `select count(*) from ${table}`])
-      const got = Number((q.stdout || '').trim())
+      if (!/^(?:"\w+"|\w+)\.(?:"\w+"|\w+)$/.test(table) || !Number.isSafeInteger(expected) || expected < 0) throw new Error('Conteggio non valido nel manifest')
+      const got = count(table, `select count(*) from ${table}`)
       result.tables[table] = { expected, got }
       if (got !== expected) result.mismatches.push(table)
     }
   }
-  const checks = {
-    rls_public: "select count(*) from pg_tables where schemaname='public' and not rowsecurity",
-    users: 'select count(*) from auth.users',
-    fk_orphans_active_plans: 'select count(*) from public.active_plans a left join auth.users u on u.id=a.owner_id where u.id is null',
-  }
+  const authRows = manifest.files.find(f => f.file === 'data-auth.sql').rows
+  const expectedUsers = authRows['"auth"."users"'] ?? authRows['auth.users']
+  if (!Number.isSafeInteger(expectedUsers)) throw new Error('Conteggio auth.users assente nel manifest')
+  const checks = [
+    ['rls_public', 0, "select count(*) from pg_tables where schemaname='public' and not rowsecurity"],
+    ['exercises_select_own', 1, "select count(*) from pg_policies where schemaname='public' and tablename='exercises' and policyname='exercises_select_own' and cmd='SELECT'"],
+    ['active_plans_owner_fk', 1, `select count(*) from pg_constraint c where c.conrelid='public.active_plans'::regclass
+      and c.confrelid='auth.users'::regclass and c.contype='f' and c.convalidated
+      and c.conkey=array[(select attnum from pg_attribute where attrelid=c.conrelid and attname='owner_id')]
+      and c.confkey=array[(select attnum from pg_attribute where attrelid=c.confrelid and attname='id')]`],
+    ['users', expectedUsers, 'select count(*) from auth.users'],
+    ['fk_orphans_active_plans', 0, 'select count(*) from public.active_plans a left join auth.users u on u.id=a.owner_id where u.id is null'],
+  ]
   result.checks = {}
-  for (const [k, sql] of Object.entries(checks)) result.checks[k] = (psql(['-At', '-c', sql]).stdout || '').trim()
+  for (const [key, expected, sql] of checks) {
+    result.checks[key] = count(key, sql)
+    if (result.checks[key] !== expected) result.mismatches.push(key)
+  }
 } catch (error) {
   result.fatal = String(error.message ?? error)
 } finally {
