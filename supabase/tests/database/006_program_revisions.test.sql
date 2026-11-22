@@ -8,6 +8,8 @@ select no_plan();
 select ok(not has_function_privilege('anon', 'public.save_workout_revision(uuid, uuid, integer, integer, uuid, text, text, jsonb, date, integer)', 'execute'), 'Revisione non eseguibile da anonimo');
 select ok(has_function_privilege('authenticated', 'public.save_workout_revision(uuid, uuid, integer, integer, uuid, text, text, jsonb, date, integer)', 'execute'), 'Revisione eseguibile da utente autenticato');
 select ok(not has_function_privilege('authenticated', 'peppitness_private.write_workout_days(uuid, uuid, jsonb, boolean)', 'execute'), 'Scrittura dei figli non esposta');
+select ok(not has_function_privilege('authenticated', 'peppitness_private.move_workout_cycle_duration(uuid,uuid,date,smallint,smallint)', 'execute'),
+  'I client non possono spostare direttamente i periodi delle sedute');
 
 insert into auth.users(id, aud, role, email) values
   ('61111111-1111-4111-8111-111111111111', 'authenticated', 'authenticated', 'revision-a@example.invalid'),
@@ -99,6 +101,15 @@ select is(public.save_workout_revision('6bbbbbbb-0000-4000-8000-000000000001', '
 select is((select count(*)::integer from public.workout_plan_versions), 2, 'Ancora due versioni');
 select is((select name from public.workout_plans), 'Scheda autunno', 'Nome aggiornato');
 select is((select title from public.workout_plan_versions where id = '6ccccccc-0000-4000-8000-000000000002'), 'Scheda ottobre', 'Titolo della versione usata invariato');
+
+select is(public.save_workout_revision('6bbbbbbb-0000-4000-8000-000000000001', '6ccccccc-0000-4000-8000-000000000002',
+  (select revision from public.workout_plans), (select revision from public.workout_plan_versions where id = '6ccccccc-0000-4000-8000-000000000002'),
+  '6ccccccc-0000-4000-8000-000000000016', 'Scheda autunno', '', pg_temp.days(4), '2026-10-05', 12)->>'outcome', 'metadata', 'Modifica della sola durata da 8 a 12');
+select is((select count(*)::integer from public.workout_sessions where cycle_start = '2026-10-05' and cycle_weeks = 12), 2,
+  'Le sedute di entrambe le versioni seguono la durata aggiornata');
+select is((select count(*)::integer from public.workout_set_logs where amount = 8 and completed), 1, 'La modifica della durata conserva le serie');
+select lives_ok($q$ update public.workout_plans set cycle_weeks = 6, revision = revision + 1 $q$, 'Un accorciamento compatibile si può salvare');
+select is((select count(*)::integer from public.workout_sessions where cycle_weeks = 6), 2, 'Anche la scrittura diretta mantiene le sedute nello stesso ciclo');
 
 -- Contenuti non validi: nessuna scrittura parziale.
 select throws_ok($q$ select public.save_workout_revision('6bbbbbbb-0000-4000-8000-000000000001', '6ccccccc-0000-4000-8000-000000000002',

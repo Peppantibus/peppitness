@@ -135,7 +135,7 @@ export function ProgramWizard({ store, state, catalog, step, setStep, onAdvanced
       <button type="button" className="icon-button is-outlined" aria-label="Chiudi" onClick={exit}><Icon name="close" size={20} /></button>
     </header>
     {content}
-    {step !== 'done' && (message || (state.phase !== 'ready' && state.message)) && <p className="wz-message" role="alert">{message || state.message}</p>}
+    {step !== 'done' && (message || state.message) && <p className="wz-message" role="alert">{message || state.message}</p>}
     {state.phase === 'uncertain' && <button type="button" className="button secondary" onClick={() => void store.check()}>Verifica online</button>}
     {state.phase === 'conflict' && (state.revising
       ? <div className="wz-message"><p>Il programma è cambiato su un altro dispositivo: riparti dalla versione online e ripeti la modifica.</p><button type="button" className="button secondary" onClick={() => { store.restartRevision(); setStep('name') }}>Riparti dalla versione online</button></div>

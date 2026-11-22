@@ -7,7 +7,7 @@ import type { DiaryData, DiaryOp } from '../domain/diary.ts'
 import type { DayType, LocalDate, Meal, MealStatus, RestTimerState, SetResult, WorkoutDay, WorkoutSession } from '../domain/types.ts'
 import { keyValueArchive } from './diary-archive.ts'
 import type { ServerArchive, ServerCopy } from './diary-archive.ts'
-import { countsOf, DiaryFailure, dayFromRow, mealLogFromRow, mergeDiary, recapFromRow, serverTime, sessionFromRow, setFromRow } from './diary-repository.ts'
+import { ClosedWorkoutCycle, countsOf, DiaryFailure, dayFromRow, mealLogFromRow, mergeDiary, recapFromRow, sameLoggedSet, serverTime, sessionFromRow, setFromRow } from './diary-repository.ts'
 import type { DiaryTransport, Row } from './diary-repository.ts'
 import { applyExerciseChange, canUndoChange, changeAt, intact } from '../domain/exercise-changes.ts'
 import type { ExerciseChange } from '../domain/exercise-changes.ts'
@@ -24,7 +24,7 @@ import type { SessionEdit, WorkoutContext } from '../domain/session-exercises.ts
  *   restano sul dispositivo finché si sceglie *Riprova* o *Scarta dal dispositivo*.
  * - rejected: respinto in modo definitivo dal database; si può solo scartare.
  */
-export interface DiaryConflict { id: string; op: DiaryOp; kind: 'conflict' | 'blocked' | 'rejected'; label: string; local: string; remote: string; sessionId?: string }
+export interface DiaryConflict { id: string; op: DiaryOp; kind: 'conflict' | 'blocked' | 'rejected'; label: string; local: string; remote: string; sessionId?: string; closedCycle?: true }
 
 export interface DiaryState {
   workoutContext?: Record<string, WorkoutContext>
@@ -39,6 +39,8 @@ export interface DiaryState {
   storage: boolean
   message: string
 }
+
+export type CycleFinishResult = 'saved' | 'pending' | 'changed' | 'unavailable'
 
 export interface KeyValueStorage { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void }
 export const memoryStorage = (): KeyValueStorage => { const map = new Map<string, string>(); return { get: key => map.get(key) ?? null, set: (key, value) => { map.set(key, value) }, remove: key => { map.delete(key) } } }
@@ -126,6 +128,7 @@ export class DiaryStore {
   private flushing: AbortController | null = null
   private inFlight: string | null = null
   private loading: AbortController | null = null
+  private finishingCycle: AbortController | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
   /** Archivio scartato con l'uscita: nessuna risposta tardiva può riscriverlo. */
@@ -158,6 +161,52 @@ export class DiaryStore {
   archiveCycle = (recap: CycleRecap) => {
     if (this.cleared || this.view.cycleRecaps?.[recap.key]) return
     this.enqueue({ type: 'archive-cycle', opId: crypto.randomUUID(), recap })
+  }
+
+  finishCycle = async (key: string, planRevision: number, build: (sessions: WorkoutSession[]) => CycleRecap): Promise<CycleFinishResult> => {
+    if (this.stopped || this.cleared || this.finishingCycle) return 'unavailable'
+    const transport = this.transport
+    if (!transport) { this.archiveCycle(build(this.view.sessions)); return 'saved' }
+    if (!transport.finishCycle) return 'unavailable'
+    const controller = new AbortController(); this.finishingCycle = controller
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)])
+    const pendingWorkout = () => {
+      this.merge(this.readLocal())
+      return this.data.queue.some(op => {
+        const id = sessionOf(op)
+        return id !== null && !this.data.blocked.includes(id)
+      })
+    }
+    try {
+      await this.hydration
+      if (pendingWorkout()) await this.flush()
+      for (let attempt = 0; attempt < 2; attempt++) {
+        signal.throwIfAborted()
+        try {
+          const full = await transport.loadAll(signal)
+          const existing = full.data.cycleRecaps?.[key]
+          if (!existing && pendingWorkout()) return 'pending'
+          const recap = existing ?? recapFromRow(await transport.finishCycle(build(full.data.sessions), planRevision, full.revisions, signal))
+          signal.throwIfAborted()
+          if (!recap || recap.key !== key) return 'unavailable'
+          this.data.server = { ...this.data.server, cycleRecaps: { ...this.data.server.cycleRecaps, [key]: recap } }
+          this.acked++
+          this.serverDirty = true
+          this.emit()
+          void this.refresh()
+          return 'saved'
+        } catch (error) {
+          if (signal.aborted) return 'unavailable'
+          if (attempt === 0 && error instanceof DiaryFailure && (error.kind === 'conflict' || error.kind === 'unavailable')) continue
+          if (error instanceof DiaryFailure && (error.kind === 'conflict' || error.kind === 'rejected')) {
+            void this.refresh()
+            return 'changed'
+          }
+          return 'unavailable'
+        }
+      }
+      return 'unavailable'
+    } finally { if (this.finishingCycle === controller) this.finishingCycle = null }
   }
 
   markCycleViewed = (recapKey: string) => {
@@ -256,8 +305,11 @@ export class DiaryStore {
   }
   private derived(): Partial<DiaryState> {
     const pending = this.data.queue.length
+    const lateSessions = new Set(this.data.conflicts.filter(item => item.closedCycle).map(item => item.sessionId))
+    const diary = this.view
+    const view = lateSessions.size ? { ...diary, sessions: diary.sessions.map(session => lateSessions.has(session.id) ? { ...session, cycle: undefined, cycleRecorded: true } : session) } : diary
     return {
-      view: replay(this.data.server, this.data.queue), restTimer: this.data.restTimer, pending, conflicts: this.data.conflicts, refreshedAt: this.data.refreshedAt, workoutContext: this.data.workoutContext,
+      view, restTimer: this.data.restTimer, pending, conflicts: this.data.conflicts, refreshedAt: this.data.refreshedAt, workoutContext: this.data.workoutContext,
       sync: !this.transport ? 'local' : this.data.conflicts.length ? 'conflict' : this.inFlight ? 'sending' : pending ? (this.waiting ? 'waiting' : 'pending') : 'synced',
     }
   }
@@ -285,6 +337,7 @@ export class DiaryStore {
     this.stopped = true
     this.flushing?.abort(); this.flushing = null; this.inFlight = null
     this.loading?.abort(); this.loading = null
+    this.finishingCycle?.abort(); this.finishingCycle = null
     if (this.timer) clearTimeout(this.timer)
   }
 
@@ -615,7 +668,9 @@ export class DiaryStore {
             this.emit(); this.schedule(30_000)
             return
           }
-          this.reject(op, kind === 'rejected' ? 'rejected' : 'conflict', error instanceof RemoteValue ? error.remote : '')
+          const closedCycle = error instanceof ClosedWorkoutCycle
+          const remote = closedCycle ? 'Il ciclo è già concluso. La seduta e le serie restano su questo dispositivo.' : error instanceof RemoteValue ? error.remote : ''
+          this.reject(op, kind === 'rejected' ? 'rejected' : 'conflict', remote, closedCycle)
         } finally { if (this.flushing === controller) this.inFlight = null }
         // Invio confermato o valore online adottato: la copia confermata va salvata.
         this.serverDirty = true
@@ -638,7 +693,7 @@ export class DiaryStore {
     return exercise ? setValues(op.result, exercise.mode) : null
   }
 
-  private reject(op: DiaryOp, kind: 'conflict' | 'rejected', remote: string) {
+  private reject(op: DiaryOp, kind: 'conflict' | 'rejected', remote: string, closedCycle = false) {
     const described = describe(op, replay(this.data.server, this.data.queue))
     this.data.attempted = this.data.attempted.filter(id => id !== op.opId)
     if (op.type === 'swap' || op.type === 'undo-swap') {
@@ -652,6 +707,7 @@ export class DiaryStore {
       this.removed.delete(`blocked:${sessionId}`)
       if (!this.data.blocked.includes(sessionId)) this.data.blocked.push(sessionId)
       this.data.conflicts.push({ id: crypto.randomUUID(), op, kind: kind === 'conflict' ? 'blocked' : 'rejected', sessionId, label: described.label, local: described.value,
+        ...(closedCycle ? { closedCycle: true as const } : {}),
         remote: remote || (op.type === 'start' ? 'Il server ha respinto l’avvio di questa seduta.' : 'La modifica non è più applicabile online. Le registrazioni restano su questo dispositivo; risolvi il conflitto prima di inviarle.') })
       return
     }
@@ -672,12 +728,19 @@ export class DiaryStore {
     switch (op.type) {
       case 'archive-cycle': {
         let row: Row | null
-        try {
-          const { schema, key, title, report, unseen } = op.recap
-          row = await transport.insert('workout_cycle_recaps', { recap_key: key, payload: { schema, key, title, report }, viewed: !unseen }, signal)
-        } catch (error) {
-          if (!(error instanceof DiaryFailure) || error.kind !== 'conflict') throw error
+        if (transport.finishCycle) {
+          // Operazione in coda da un bundle precedente: verifica un eventuale
+          // commit, altrimenti il Wrapped va ricalcolato dalla Scheda.
           row = await transport.fetch('workout_cycle_recaps', { recap_key: op.recap.key }, signal)
+          if (!row) throw new RemoteValue('rejected', 'Riapri la Scheda e termina il ciclo per ricalcolare il Wrapped.')
+        } else {
+          try {
+            const { schema, key, title, report, unseen } = op.recap
+            row = await transport.insert('workout_cycle_recaps', { recap_key: key, payload: { schema, key, title, report }, viewed: !unseen }, signal)
+          } catch (error) {
+            if (!(error instanceof DiaryFailure) || error.kind !== 'conflict') throw error
+            row = await transport.fetch('workout_cycle_recaps', { recap_key: op.recap.key }, signal)
+          }
         }
         const recap = recapFromRow(row)
         if (!recap || recap.key !== op.recap.key) throw new DiaryFailure('unavailable')
@@ -789,7 +852,7 @@ export class DiaryStore {
       case 'set': {
         const values = this.setValuesFor(op)!
         const remote = await this.write('workout_set_logs', { session_id: op.sessionId, prescription_id: op.prescriptionId, set_index: op.index }, { ...values, ...(op.exerciseId ? { exercise_id: op.exerciseId, change_id: op.changeId ?? null } : {}) }, null, known, signal,
-          row => (!op.exerciseId || row.exercise_id === op.exerciseId && (row.change_id ?? null) === (op.changeId ?? null)) && Number(row.load ?? NaN) === Number(values.load ?? NaN) && Number(row.amount ?? NaN) === Number(values.amount ?? NaN) && row.completed === values.completed,
+          row => (!op.exerciseId || row.exercise_id === op.exerciseId && (row.change_id ?? null) === (op.changeId ?? null)) && sameLoggedSet(row, values),
           row => { const set = setFromRow(row).result; return `${set.load || '—'} × ${set.amount || '—'}${set.completed ? ' · completata' : ''}` })
         this.data.revisions[key] = Number(remote.revision)
         this.data.server = applyOp(this.data.server, op)

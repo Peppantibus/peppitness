@@ -145,6 +145,18 @@ export class ProgramsStore {
       return result.outcome
     } catch (error) {
       if (!this.current(controller)) return null
+      if (error instanceof ProgramsFailure && error.kind === 'cycle-closed') {
+        this.emit({ phase: 'ready', message: 'La durata di un ciclo con un Wrapped salvato non si può modificare. Crea un nuovo programma per partire con un altro ciclo.' })
+        return null
+      }
+      if (error instanceof ProgramsFailure && error.kind === 'cycle-sessions') {
+        this.emit({ phase: 'ready', message: 'La durata scelta lascerebbe fuori sedute già registrate. Scegli una durata che le includa.' })
+        return null
+      }
+      if (error instanceof ProgramsFailure && error.kind === 'cycle-busy') {
+        this.emit({ phase: 'ready', message: 'C’è un’altra operazione sul ciclo in corso. Attendi qualche secondo e riprova.' })
+        return null
+      }
       if (error instanceof ProgramsFailure && error.kind === 'invalid') {
         this.emit({ phase: 'ready', message: 'Il database ha respinto il programma; nessuna modifica applicata. Controlla valori ed esercizi.' })
         return null

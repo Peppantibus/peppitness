@@ -67,9 +67,14 @@ export function WorkoutToday({ configured, plans, diary, schedule, date, today, 
     {diary.state.phase === 'error' ? <section className="panel"><p role="alert">{diary.state.message}</p><button className="button secondary" onClick={() => void diary.store.refresh()}>Riprova</button></section> :
       <WorkoutCycleEnd key={cycleRecapKey(workout.plan.id, cycle)} info={cycleInfo(cycle, today)} name={workout.plan.name} today={today}
         recap={archived ?? undefined} waiting={diary.state.phase === 'loading'} blocked={activeSession?.planId === workout.plan.id}
-        onFinish={() => {
-          const report = cycleReport(workout.plan.id, diary.store.getSnapshot().view.sessions, cycle, today, schedule.baseDays)
-          diary.store.archiveCycle({ schema: 1, key: cycleRecapKey(workout.plan.id, cycle), title: workout.plan.name, report: cycleRecapReport(report), unseen: true })
+        onFinish={async () => {
+          const key = cycleRecapKey(workout.plan.id, cycle)
+          const result = await diary.store.finishCycle(key, workout.plan.revision, sessions => {
+            const report = cycleReport(workout.plan.id, sessions, cycle, today, schedule.baseDays)
+            return { schema: 1, key, title: workout.plan.name, report: cycleRecapReport(report), unseen: true }
+          })
+          if (result === 'changed') void plans.store?.load()
+          return result
         }}
         onExtend={plans.store ? async weeks => {
           const success = await plans.store?.extendWorkoutCycle(weeks)

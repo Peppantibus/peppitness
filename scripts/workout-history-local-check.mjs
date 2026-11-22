@@ -8,7 +8,7 @@ import { createWorkoutProgramHref, cycleRecapKey } from '../src/domain/cycle-rec
 import { formatDate, shiftDate } from '../src/domain/dates.ts'
 import { workoutDaysFromProgram } from '../src/domain/diary.ts'
 import { newPrescription, programPayload } from '../src/domain/programs.ts'
-import { createDiaryTransport } from '../src/persistence/diary-repository.ts'
+import { createDiaryTransport, workoutDiaryHash } from '../src/persistence/diary-repository.ts'
 import { DiaryStore, memoryStorage } from '../src/persistence/diary-store.ts'
 import { appCsp, ensureChrome, openTab, pause, serveStatic } from './lib/import-browser-harness.mjs'
 import { workoutChangesFixture } from './lib/workout-changes-local-fixture.mjs'
@@ -18,7 +18,7 @@ const { a, b, config, today } = fixture
 const transport = createDiaryTransport(a.client, a.owner)
 const diary = new DiaryStore(transport, memoryStorage(), a.owner)
 const out = resolve('artifacts/workout-history')
-let chrome, server, tab
+let chrome, server, tab, lateDiary
 const signal = () => AbortSignal.timeout(15_000)
 const check = (value, description) => { assert.ok(value, description); console.log(`PASS ${description}`) }
 const result = async query => {
@@ -27,10 +27,10 @@ const result = async query => {
   return data
 }
 
-async function createProgram(title, start, weeks) {
+async function createProgram(title, start, weeks, label = 'A') {
   const exercise = { ...newPrescription(fixture.find('Chest press')), sets: '1', repsMin: '6', repsMax: '6' }
   const document = { planId: randomUUID(), id: randomUUID(), title, guidance: '', days: [
-    { id: randomUUID(), label: 'A', title: `${title} A`, note: '', exercises: [exercise] },
+    { id: randomUUID(), label, title: `${title} ${label}`, note: '', exercises: [exercise] },
   ] }
   await result(a.client.rpc('save_workout_draft', { ...programPayload(document), p_expected_revision: 0 }))
   await result(a.client.rpc('publish_workout_version', { p_version_id: document.id, p_expected_revision: 1, p_expected_plan_revision: 1 }))
@@ -80,11 +80,25 @@ const chooseProgram = async program => {
   await tab.until(`document.querySelector('.plan-selector select')?.value === ${id} && !document.querySelector('.plan-selector select:disabled')`)
 }
 
+async function changeDuration(title, weeks) {
+  await go('/scheda/programmi', '.program-edit')
+  await tab.evaluate(`[...document.querySelectorAll('.program-card')].find(card => card.querySelector('h2').textContent === ${JSON.stringify(title)}).querySelector('.program-edit').click()`)
+  await ready('.wz-weeks')
+  await tab.evaluate(`[...document.querySelectorAll('.wz-weeks')].find(button => parseInt(button.textContent, 10) === ${weeks}).click()`)
+  await tab.click('.wizard-next')
+  await ready('.wz-week button:last-child')
+  await tab.click('.wz-week button:last-child')
+  await ready('.wizard-save')
+  await tab.click('.wizard-save')
+}
+
 try {
   const complete = await createProgram('Full body', shiftDate(today, -56), 8)
   const interrupted = await createProgram('Forza e mobilità', shiftDate(today, -12), 8)
   const next = await createProgram('Nuovo ciclo', today, 10)
   const extendable = await createProgram('Ciclo da estendere', shiftDate(today, -56), 8)
+  const todayLabel = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'][new Date(`${today}T12:00:00Z`).getUTCDay()]
+  const editable = await createProgram('Durata modificabile nel wizard', shiftDate(today, -49), 8, todayLabel)
   await diary.refresh()
   await follow(complete.document.planId)
   await session(complete, complete.cycle.start, 20, 6)
@@ -94,6 +108,8 @@ try {
   const normal = await session(complete, shiftDate(complete.cycle.start, 50), 60, 4)
   await follow(extendable.document.planId)
   const extendedSession = await session(extendable, extendable.cycle.start, 20, 6)
+  await follow(editable.document.planId)
+  const editableSessions = [await session(editable, editable.cycle.start, 20, 6), await session(editable, shiftDate(editable.cycle.start, 42), 40, 6)]
   await follow(interrupted.document.planId)
   await session(interrupted, shiftDate(today, -10), 30, 6)
   await follow(complete.document.planId)
@@ -137,7 +153,7 @@ try {
   chrome = await ensureChrome()
   tab = await openTab()
   await tab.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Rome' })
-  await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(a.session))}); localStorage.setItem('peppitness:returning-device','1');` })
+  const bootstrap = await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(a.session))}); localStorage.setItem('peppitness:returning-device','1');` })
   await tab.viewport(390, 844, true)
   await tab.navigate(`${server.origin}/#/scheda`, `!!document.querySelector('.cycle-finish-program')`)
   check(await tab.evaluate(`!!document.querySelector('.cycle-extend-program') && !document.querySelector('.workout-summary') && !document.querySelector('.cycle-end a[href="#/scheda/riepilogo"]')`), 'Alla scadenza scegli tra fine ed estensione')
@@ -145,6 +161,14 @@ try {
   check(await tab.evaluate(`[...document.querySelectorAll('.workout-history-cycle summary')].some(row => row.textContent.includes('Full body') && row.textContent.includes('Da chiudere'))`), 'La scadenza lascia il ciclo da chiudere')
   await go('/scheda', '.cycle-finish-program')
   await tab.screenshot(resolve(out, 'scadenza-390.png'))
+  const stale = await transport.loadAll(signal())
+  await session(complete, shiftDate(complete.cycle.start, 7), 20, 6)
+  const staleArgs = { p_recap_key: recapKey, p_payload: { schema: 1, key: recapKey, report: {} }, p_plan_revision: 3,
+    p_diary_hash: await workoutDiaryHash(stale.revisions) }
+  const staleClosure = await a.client.rpc('finish_workout_cycle', staleArgs)
+  check(staleClosure.error?.code === 'PT409' && !(await transport.loadAll(signal())).data.cycleRecaps[recapKey], 'Il server rifiuta un Wrapped basato su revisioni obsolete')
+  const directInsert = await a.client.from('workout_cycle_recaps').insert({ recap_key: recapKey, payload: staleArgs.p_payload, viewed: false })
+  check(directInsert.error?.code === '42501', 'La chiusura passa dal controllo di versione del diario')
   await tab.click('.cycle-finish-program')
   const openWrapped = '.cycle-end a[href="#/scheda/riepilogo"]'
   await ready(openWrapped)
@@ -153,11 +177,41 @@ try {
     saved = (await transport.loadAll(signal())).data.cycleRecaps[recapKey]
     if (!saved) await pause(100)
   }
-  check(saved?.unseen && saved.report.sessions === 5, 'Termina salva il Wrapped anche prima di guardarlo')
+  check(saved?.unseen && saved.report.sessions === 6, 'Termina salva il Wrapped con la seduta sincronizzata dopo l’apertura della Scheda')
+  const replayed = await result(a.client.rpc('finish_workout_cycle', staleArgs))
+  check(replayed.recap_key === recapKey && replayed.payload.report.sessions === 6, 'Un retry della chiusura restituisce il Wrapped già salvato')
+
+  lateDiary = new DiaryStore(transport, memoryStorage(), a.owner)
+  await lateDiary.refresh()
+  const lateId = lateDiary.startSession({ date: shiftDate(complete.cycle.start, 14), timeZone: 'Europe/Rome', day: complete.day, cycle: complete.cycle,
+    planId: complete.document.planId, versionId: complete.document.id })
+  assert.ok(lateId)
+  lateDiary.updateSet(lateId, complete.day.exercises[0].id, 0, { load: '35', amount: '6', completed: true })
+  lateDiary.completeSession(lateId)
+  await lateDiary.flush()
+  const localLate = lateDiary.getSnapshot()
+  const lateSession = localLate.view.sessions.find(item => item.id === lateId)
+  check(lateSession?.results[complete.day.exercises[0].id][0].load === '35' && !lateSession.cycle && lateSession.cycleRecorded
+    && localLate.conflicts.some(item => item.sessionId === lateId && item.remote.includes('già concluso')), 'La seduta tardiva resta sul dispositivo con le sue serie e il motivo del rifiuto')
+  check(!(await transport.loadAll(signal())).data.sessions.some(item => item.id === lateId), 'La seduta tardiva non entra nel ciclo già concluso')
+  const startReplay = await transport.start({ sessionId: normal, versionId: complete.document.id, dayId: complete.day.id,
+    date: shiftDate(complete.cycle.start, 50), timeZone: 'Europe/Rome' }, signal())
+  check(startReplay.id === normal, 'Il server riconosce il retry di una seduta già registrata prima della chiusura')
   const closedExtension = await a.client.rpc('extend_workout_cycle', { p_plan_id: complete.document.planId, p_cycle_start: complete.cycle.start,
     p_cycle_weeks: 8, p_new_weeks: 9, p_expected_revision: 3 })
   check(closedExtension.error?.code === 'PT409', 'Il server preserva il ciclo già concluso se arriva un’estensione da una scheda vecchia')
-  await tab.send('Page.reload')
+  // Nuovo accesso senza token, diario o Wrapped conservati sul dispositivo.
+  await tab.send('Page.removeScriptToEvaluateOnNewDocument', bootstrap)
+  await tab.navigate('about:blank', "location.href === 'about:blank'")
+  await tab.send('Storage.clearDataForOrigin', { origin: server.origin, storageTypes: 'all' })
+  await tab.navigate(`${server.origin}/#/accedi`, "!!document.querySelector('#login-email')")
+  await tab.click('#login-email')
+  await tab.send('Input.insertText', { text: a.session.user.email })
+  await tab.click('#login-password')
+  await tab.send('Input.insertText', { text: a.password })
+  await tab.click('.auth-form button[type="submit"]')
+  await tab.until("location.hash === '#/dieta'")
+  await go('/scheda', openWrapped)
   await ready(openWrapped)
   await tab.click(openWrapped)
   await ready('.cycle-deck--opening')
@@ -178,7 +232,7 @@ try {
     saved = (await transport.loadAll(signal())).data.cycleRecaps[recapKey]
     if (saved?.unseen) await pause(100)
   }
-  check(saved && !saved.unseen && saved.report.sessions === 5 && saved.report.record?.value.includes('60 kg') && !saved.report.record?.value.includes('140'), 'Visione salvata con totali e record del macchinario abituale')
+  check(saved && !saved.unseen && saved.report.sessions === 6 && saved.report.record?.value.includes('60 kg') && !saved.report.record?.value.includes('140'), 'Visione salvata con totali e record del macchinario abituale')
   check(saved?.report.featuredGroup === 'Petto', 'La progressione in evidenza resta nel Wrapped salvato')
   check(Object.keys((await createDiaryTransport(b.client, b.owner).loadAll(signal())).data.cycleRecaps).length === 0, 'Un altro account non legge il riepilogo')
   await tab.click('.cycle-deck-header a')
@@ -226,6 +280,26 @@ try {
   check(extended.sessions.find(item => item.id === extendedSession)?.cycle.weeks === 9 && !extended.cycleRecaps[cycleRecapKey(extendable.document.planId, extendable.cycle)], 'Estensione continua lo stesso ciclo e conserva le sedute')
   await go(historyRoute('attuale'), '.workout-history-session-list a')
   check(await tab.evaluate(`document.querySelector('.workout-history-current').textContent.includes('1 seduta')`), 'La seduta esistente resta in Attuale dopo l’estensione')
+
+  await chooseProgram(editable)
+  await changeDuration(editable.document.title, 12)
+  await ready('a.wizard-next[href="#/scheda"]')
+  const revised = (await transport.loadAll(signal())).data.sessions.filter(item => editableSessions.includes(item.id))
+  check(revised.length === 2 && revised.every(item => item.cycle.start === editable.cycle.start && item.cycle.weeks === 12 && item.completedAt)
+    && revised.map(item => item.results[editable.day.exercises[0].id][0].load).sort().join(',') === '20,40', 'Il wizard estende lo stesso ciclo e conserva ID e serie delle sedute')
+  await tab.click('a.wizard-next[href="#/scheda"]')
+  await go(historyRoute('attuale'), '.workout-history-session-list a')
+  check(await tab.evaluate(`document.querySelector('.workout-history-current').textContent.includes('2 sedute')`), 'La durata modificata nel wizard mantiene entrambe le sedute in Attuale')
+  await tab.click(tabButton('passati'))
+  await ready('.workout-history-cycle')
+  check(await tab.evaluate(`![...document.querySelectorAll('.workout-history-cycle summary')].some(item => item.textContent.includes(${JSON.stringify(editable.document.title)}))`), 'La durata modificata nel wizard non crea una seconda voce in Passati')
+  await changeDuration(editable.document.title, 6)
+  await tab.until(`document.querySelector('.wz-message[role="alert"]')?.textContent.includes('sedute già registrate')`)
+  const afterRejected = await result(a.client.from('workout_plans').select('cycle_weeks').eq('id', editable.document.planId).single())
+  check(afterRejected.cycle_weeks === 12, 'Il wizard spiega e respinge un accorciamento che escluderebbe una seduta')
+  await tab.click('.wizard-top button[aria-label="Chiudi"]')
+  await ready('dialog[open] button.primary')
+  await tab.click('dialog[open] button.primary')
   await chooseProgram(complete)
   await ready(newProgram)
   await tab.click(newProgram)
@@ -266,7 +340,7 @@ try {
   check(copy?.id !== complete.document.planId && copy?.cycle_start === start && copy?.cycle_weeks === 9, 'La copia pubblicata ha un nuovo ID e la propria data di inizio e durata')
   const copiedDays = await result(a.client.from('workout_days').select('id,label,title').eq('version_id', copy.active_version_id))
   check(copiedDays[0]?.id !== complete.day.id && copiedDays[0]?.title === complete.day.title, 'La copia contiene la struttura con nuove identità')
-  check((await transport.loadAll(signal())).data.cycleRecaps[recapKey]?.report.sessions === 5, 'Lo storico e il Wrapped del programma di origine restano insieme')
+  check((await transport.loadAll(signal())).data.cycleRecaps[recapKey]?.report.sessions === 6, 'Lo storico e il Wrapped del programma di origine restano insieme')
   await chooseProgram({ document: { planId: copy.id } })
   await ready('.cycle-upcoming')
   const startingDate = formatDate(start, { weekday: 'long', day: 'numeric', month: 'long' })
@@ -278,7 +352,8 @@ try {
   await tab.until(`Boolean(document.querySelector('[data-sync="synced"]')) && !document.querySelector('[data-sync="pending"],[data-sync="sending"]')`)
   const free = (await transport.loadAll(signal())).data.sessions.find(item => !item.completedAt)
   check(free?.kind === 'free' && !free.planId && !free.cycle, 'L’allenamento libero è disponibile prima che inizi il ciclo e resta indipendente')
-  assert.deepEqual(tab.errors, [])
+  const rejectedShortening = /Failed to load resource: the server responded with a status of 422 \(Workout sessions outside shortened cycle\) .*\/rest\/v1\/rpc\/save_workout_revision$/
+  assert.deepEqual(tab.errors.filter(error => !rejectedShortening.test(error)), [])
   check(tab.requests.filter(url => /^https?:/.test(url)).every(url => new URL(url).hostname === '127.0.0.1'), 'Browser collegato esclusivamente al loopback')
 } catch (error) {
   if (tab) {
@@ -289,6 +364,7 @@ try {
   throw error
 } finally {
   diary.stop()
+  lateDiary?.stop()
   await tab?.close()
   await server?.stop()
   await chrome?.stop()

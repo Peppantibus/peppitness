@@ -6,9 +6,15 @@ import type { CycleRecap } from '../domain/cycle-recap'
 import { formatDate } from '../domain/dates'
 import { cycleInfo } from '../domain/progress'
 import type { CycleInfo } from '../domain/progress'
+import type { CycleFinishResult } from '../persistence/diary-store'
 
 const shortDate = (date: string) => formatDate(date, { day: 'numeric', month: 'long' })
 const weeksText = (weeks: number) => `${weeks} ${weeks === 1 ? 'settimana' : 'settimane'}`
+const finishMessages = {
+  pending: 'Ci sono allenamenti da sincronizzare. Attendi la sincronizzazione e riprova.',
+  changed: 'Il diario o il ciclo sono cambiati. Controlla la Scheda e riprova.',
+  unavailable: 'Chiusura non confermata. Controlla la connessione e riprova.',
+}
 
 function ExtendCycle({ info, choices, onClose, onExtend }: {
   info: CycleInfo; choices: CycleInfo[]; onClose: () => void; onExtend: (weeks: number) => Promise<boolean>
@@ -40,9 +46,17 @@ function ExtendCycle({ info, choices, onClose, onExtend }: {
 
 export function WorkoutCycleEnd({ info, name, today, recap, waiting, blocked, onFinish, onExtend }: {
   info: CycleInfo; name: string; today: string; recap?: CycleRecap; waiting: boolean; blocked: boolean
-  onFinish: () => void; onExtend?: (weeks: number) => Promise<boolean>
+  onFinish: () => Promise<CycleFinishResult>; onExtend?: (weeks: number) => Promise<boolean>
 }) {
   const [extending, setExtending] = useState(false)
+  const [finishing, setFinishing] = useState(false)
+  const [finishMessage, setFinishMessage] = useState('')
+  const finish = async () => {
+    setFinishing(true); setFinishMessage('')
+    const result = await onFinish()
+    if (result !== 'saved') setFinishMessage(finishMessages[result])
+    setFinishing(false)
+  }
   const choices = onExtend && !recap ? Array.from({ length: 52 - info.weeks }, (_, index) => cycleInfo({ start: info.start, weeks: info.weeks + 1 + index }, today))
     .filter(choice => choice.status === 'active') : []
   return <section className="cycle-end" aria-labelledby="cycle-end-title">
@@ -57,9 +71,10 @@ export function WorkoutCycleEnd({ info, name, today, recap, waiting, blocked, on
         Crea un nuovo programma<Icon name={recap.unseen ? 'plus' : 'arrow'} size={20} />
       </a>
     </div> : waiting ? <p role="status">Caricamento del diario…</p> : blocked ? <p>Termina la seduta in corso prima di chiudere il ciclo.</p> : <div className="cycle-end-actions">
-      <button type="button" className="button cycle-end-primary cycle-finish-program" onClick={onFinish}>Termina il programma<Icon name="check" size={20} /></button>
-      {choices.length > 0 && <button type="button" className="button cycle-end-secondary cycle-extend-program" onClick={() => setExtending(true)}>Estendi il ciclo</button>}
+      <button type="button" className="button cycle-end-primary cycle-finish-program" disabled={finishing} onClick={() => void finish()}>{finishing ? 'Salvataggio…' : 'Termina il programma'}<Icon name="check" size={20} /></button>
+      {choices.length > 0 && <button type="button" className="button cycle-end-secondary cycle-extend-program" disabled={finishing} onClick={() => setExtending(true)}>Estendi il ciclo</button>}
     </div>}
+    {finishMessage && !recap && <p role="alert">{finishMessage}</p>}
     {extending && onExtend && choices.length > 0 && <ExtendCycle info={info} choices={choices} onExtend={onExtend} onClose={() => setExtending(false)} />}
   </section>
 }

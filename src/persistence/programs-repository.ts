@@ -22,7 +22,7 @@ export interface ProgramsRepository {
   deletePlans(planId: string | null, signal: AbortSignal): Promise<number>
 }
 export class ProgramsFailure extends Error {
-  readonly kind: 'conflict' | 'unavailable' | 'session' | 'invalid'
+  readonly kind: 'conflict' | 'unavailable' | 'session' | 'invalid' | 'cycle-closed' | 'cycle-sessions' | 'cycle-busy'
   constructor(kind: ProgramsFailure['kind']) { super(kind); this.kind = kind }
 }
 type Row = Record<string, unknown>
@@ -77,7 +77,10 @@ export function createProgramsRepository(client: SupabaseClient, owner: string):
     if (error || data.session?.user.id !== owner) throw new ProgramsFailure('session')
     return data.session.access_token
   }
-  function failure(error: { code?: string }) {
+  function failure(error: { code?: string; message?: string }) {
+    if (error.code === 'PT422' && error.message === 'Workout cycle already summarized') return new ProgramsFailure('cycle-closed')
+    if (error.code === 'PT422' && error.message === 'Workout sessions outside shortened cycle') return new ProgramsFailure('cycle-sessions')
+    if (error.code === 'PT409' && error.message === 'Workout cycle operation in progress') return new ProgramsFailure('cycle-busy')
     return new ProgramsFailure(['PT409', '23505'].includes(error.code ?? '') ? 'conflict'
       : ['23514', '22023', '22P02'].includes(error.code ?? '') ? 'invalid' : 'unavailable')
   }

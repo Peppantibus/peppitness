@@ -21,6 +21,7 @@ import { mealLogKey } from './domain/diary'
 import { cycleRecapKey } from './domain/cycle-recap'
 import { fitsMealWizard } from './domain/meal-plans'
 import { morningRoutineDefaultTitle } from './domain/morning-routine'
+import { sameCycle } from './domain/programs'
 import { cycleInfo } from './domain/progress'
 import { fitsWizard } from './domain/weekly'
 import { filledUnchecked, findPreviousExercise } from './domain/workout'
@@ -160,11 +161,15 @@ export function App() {
 
   const followProgram = async (planId: string) => {
     if (!plans.store) return false
+    const before = plans.store.getSnapshot().workout?.plan
     // Stesso programma: si rilegge per usare la nuova versione appena pubblicata.
     await plans.store.load()
     if (plans.store.getSnapshot().phase !== 'ready') return false
     if (plans.store.getSnapshot().selection?.workoutPlanId !== planId) await plans.store.choose({ workoutPlanId: planId })
-    return plans.store.getSnapshot().selection?.workoutPlanId === planId && plans.store.getSnapshot().workout?.plan.id === planId
+    const current = plans.store.getSnapshot()
+    const followed = current.selection?.workoutPlanId === planId && current.workout?.plan.id === planId
+    if (followed && before?.id === planId && !sameCycle(before.cycle, current.workout?.plan.cycle)) await diary.store.refresh()
+    return followed
   }
   const updateResult = (session: string) => (exerciseId: string, index: number, result: SetResult) => diary.store.updateSet(session, exerciseId, index, result)
   const updateNote = (session: string) => (note: string) => diary.store.setSessionNote(session, note)

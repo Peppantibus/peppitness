@@ -190,6 +190,26 @@ test('offline: la coda attende, poi riprende senza duplicare; risposta persa ver
   store.stop()
 })
 
+test('risposta persa su una serie: corpo libero, zero e campi vuoti restano distinti', async () => {
+  const server = fakeServer()
+  const store = new DiaryStore(server.transport, memoryStorage(), OWNER)
+  try {
+    await store.refresh()
+    const id = store.startSession({ date: '2026-09-28', day, planId: PLAN, versionId: DAY, timeZone: 'Europe/Rome' })!
+    await store.flush()
+    for (const [index, load] of ['', '0', ''].entries()) {
+      const amount = index === 2 ? '' : '8'
+      store.updateSet(id, P1, 0, { load, amount, completed: amount !== '' })
+      server.loseNext()
+      await store.flush()
+      await store.flush()
+      const row = server.tables.workout_set_logs![0]!
+      assert.deepEqual([row.load, row.amount, row.revision], [load === '' ? null : 0, amount === '' ? null : 8, index + 1])
+      assert.equal(store.getSnapshot().sync, 'synced')
+    }
+  } finally { store.stop() }
+})
+
 test('conflitto: valore diverso online non viene sovrascritto senza una scelta', async () => {
   const server = fakeServer()
   const phone = new DiaryStore(server.transport, memoryStorage(), OWNER)
@@ -443,6 +463,32 @@ const syntheticCycleRecap: CycleRecap = {
     activeWeeks: 3, streak: 2, groups: [{ label: 'Gambe', exercise: 'Squat', points: [{ value: '40 kg × 8', week: 1 }] }],
     pauses: [{ firstWeek: 2, lastWeek: 2, resumedIn: 3 }], record: { exercise: 'Squat', value: '50 kg × 8', date: '2026-09-28' } },
 }
+
+test('Termina conferma online il Wrapped e riconcilia una risposta persa senza duplicarlo', async () => {
+  const backend = fakeServer()
+  const recap = { ...syntheticCycleRecap, unseen: true as const }
+  let writes = 0
+  const transport: DiaryTransport = { ...backend.transport, async finishCycle({ unseen, ...payload }) {
+    writes++
+    return backend.transport.insert('workout_cycle_recaps', { recap_key: payload.key, payload, viewed: !unseen }, AbortSignal.timeout(1000))
+  } }
+  const store = new DiaryStore(transport, memoryStorage(), OWNER)
+  try {
+    await store.refresh()
+    backend.setOffline(true)
+    assert.equal(await store.finishCycle(recap.key, 3, () => recap), 'unavailable')
+    assert.equal(store.getSnapshot().view.cycleRecaps?.[recap.key], undefined)
+    assert.equal(writes, 0)
+    backend.setOffline(false)
+    backend.loseNext()
+    const done = store.finishCycle(recap.key, 3, () => recap)
+    assert.equal(store.getSnapshot().view.cycleRecaps?.[recap.key], undefined)
+    assert.equal(await done, 'saved')
+    assert.deepEqual(store.getSnapshot().view.cycleRecaps?.[recap.key], recap)
+    assert.equal(writes, 1)
+    assert.equal(backend.tables.workout_cycle_recaps!.length, 1)
+  } finally { store.stop() }
+})
 
 test('archivio ciclo: scrittura immediata, retry dopo risposta persa e copia consultabile da un altro dispositivo', async () => {
   const backend = fakeServer()
