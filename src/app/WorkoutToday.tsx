@@ -3,9 +3,14 @@ import { useState } from 'react'
 import { Modal } from '../components/Modal'
 import { WorkoutDaySwap, WorkoutDaySwapStatus } from '../features/WorkoutDaySwap'
 import { Icon } from '../components/Icon'
+import { cycleRecapKey } from '../domain/cycle-recap'
 import { formatDate } from '../domain/dates'
+import { cycleInfo } from '../domain/progress'
+import { cycleReport } from '../domain/cycle-report'
 import { weekdayOfDate, weekdays } from '../domain/weekly'
 import { Workout } from '../features/Workout'
+import { WorkoutCycleEnd } from '../features/WorkoutCycleEnd'
+import { cycleRecapReport } from '../features/CycleReportDetails'
 import type { DiaryState, DiaryStore } from '../persistence/diary-store'
 import type { PlansState, PlansStore } from '../persistence/plans-store'
 import type { WorkoutToday as Schedule } from './use-workout-today'
@@ -39,11 +44,6 @@ function ActiveRestSession({ title, date, onDiscard }: { title: string; date: st
   </section>
 }
 
-function CycleFinished({ done, planned }: { done: number; planned: number }) {
-  return <section className="cycle-finished"><Icon name="check" size={20} /><div><strong>Ciclo concluso</strong><p>Hai completato {done} sedute su {planned}. Guarda come è andata e prepara il prossimo.</p></div>
-    <div className="program-actions"><a className="button secondary" href="#/scheda/progressi">Progressi</a><a className="button primary" href="#/scheda/programmi/rinnova">Crea dal programma concluso</a></div></section>
-}
-
 /** Contenuto quotidiano della Scheda: caricamento, riposo, scelta del programma o seduta del giorno. */
 export function WorkoutToday({ configured, plans, diary, schedule, date, today, workoutWeekdays, onStart, onStartFree, onDiscard, timeZone }: Props) {
   const { state } = plans
@@ -51,14 +51,53 @@ export function WorkoutToday({ configured, plans, diary, schedule, date, today, 
   const { day, weekly, workoutDays, activeSession, followable } = schedule
   const swapProps = configured && weekly && workout ? { workout, days: schedule.baseDays, date, today, timeZone, store: diary.store, state: diary.state, onApplied: schedule.resetDay } : null
   const scheduleStatus = swapProps && <WorkoutDaySwapStatus key={`${workout!.version.id}:${date}`} {...swapProps} />
-  const finished = schedule.cycleFinished && <CycleFinished done={schedule.cycleScore?.done ?? 0} planned={schedule.cycleScore?.planned ?? 0} />
+  const cycle = workout?.plan.cycle
+  const archived = workout && cycle && diary.state.view.cycleRecaps?.[cycleRecapKey(workout.plan.id, cycle)]
   const cancel = activeSession && <button type="button" className="button secondary danger workout-cancel" aria-haspopup="dialog" onClick={() => onDiscard(activeSession.id)}>Annulla allenamento</button>
+  const selector = configured && followable.length > 1 && <section className="plan-selectors"><label className="plan-selector">Programma seguito
+    <select value={workout?.plan.id ?? ''} disabled={state.selecting} onChange={event => { schedule.resetDay(); void plans.store?.choose({ workoutPlanId: event.target.value }) }}>
+      {followable.map(item => <option key={item.plan.id} value={item.plan.id}>{item.plan.name}</option>)}
+    </select></label></section>
 
   if (configured && state.phase === 'loading') return <section className="panel empty-state" role="status"><h2>Caricamento del programma…</h2></section>
   if (configured && state.phase === 'error') return <section className="panel empty-state"><h2>Programma non disponibile</h2><p role="alert">{state.message}</p><RetryPlans store={plans.store} /></section>
 
+  if (workout && cycle && (schedule.cycleFinished || archived)) return <>
+    {activeSession && <ActiveRestSession key={activeSession.id} title={activeSession.day.title} date={activeSession.date} onDiscard={() => onDiscard(activeSession.id)} />}
+    {diary.state.phase === 'error' ? <section className="panel"><p role="alert">{diary.state.message}</p><button className="button secondary" onClick={() => void diary.store.refresh()}>Riprova</button></section> :
+      <WorkoutCycleEnd key={cycleRecapKey(workout.plan.id, cycle)} info={cycleInfo(cycle, today)} name={workout.plan.name} today={today}
+        recap={archived ?? undefined} waiting={diary.state.phase === 'loading'} blocked={activeSession?.planId === workout.plan.id}
+        onFinish={async () => {
+          const key = cycleRecapKey(workout.plan.id, cycle)
+          const result = await diary.store.finishCycle(key, workout.plan.revision, sessions => {
+            const report = cycleReport(workout.plan.id, sessions, cycle, today, schedule.baseDays)
+            return { schema: 1, key, title: workout.plan.name, report: cycleRecapReport(report), unseen: true }
+          })
+          if (result === 'changed') void plans.store?.load()
+          return result
+        }}
+        onExtend={plans.store ? async weeks => {
+          const success = await plans.store?.extendWorkoutCycle(weeks)
+          if (success) { schedule.resetDay(); await diary.store.refresh() }
+          return Boolean(success)
+        } : undefined} />}
+    {selector}
+  </>
+
+  if (workout && cycle && schedule.cycleUpcoming) return <>
+    {activeSession && <ActiveRestSession key={activeSession.id} title={activeSession.day.title} date={activeSession.date} onDiscard={() => onDiscard(activeSession.id)} />}
+    <section className="rest-day cycle-upcoming" aria-labelledby="cycle-upcoming-title">
+      <span className="rest-day-icon" aria-hidden="true"><Icon name="calendar" size={24} /></span>
+      <div className="rest-day-copy">
+        <span className="eyebrow">{workout.plan.name}</span>
+        <h2 id="cycle-upcoming-title">Il tuo programma inizia {formatDate(cycle.start, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+      </div>
+    </section>
+    {selector}
+    {!activeSession && <FreeWorkoutEntry date={date} onStart={onStartFree} disabled={diary.state.phase !== 'ready'} />}
+  </>
+
   if (!day && weekly && workout) return <>
-    {finished}
     {activeSession && <ActiveRestSession key={activeSession.id} title={activeSession.day.title} date={activeSession.date} onDiscard={() => onDiscard(activeSession.id)} />}
     <section className="rest-day" aria-labelledby="rest-day-title">
       <span className="rest-day-icon" aria-hidden="true"><Icon name="moon" size={24} /></span>
@@ -90,11 +129,7 @@ export function WorkoutToday({ configured, plans, diary, schedule, date, today, 
   </section>
 
   return <>
-    {finished}
-    {configured && followable.length > 1 && <section className="plan-selectors"><label className="plan-selector">Programma seguito
-      <select value={workout?.plan.id ?? ''} disabled={state.selecting} onChange={event => { schedule.resetDay(); void plans.store?.choose({ workoutPlanId: event.target.value }) }}>
-        {followable.map(item => <option key={item.plan.id} value={item.plan.id}>{item.plan.name}</option>)}
-      </select></label></section>}
+    {selector}
     {configured && diary.state.phase === 'loading' && <p className="small muted" role="status">Caricamento del diario…</p>}
     {configured && diary.state.phase === 'error' && <section className="panel"><p role="alert">{diary.state.message}</p><button className="button secondary" onClick={() => void diary.store.refresh()}>Riprova</button></section>}
     <Workout scheduleStatus={scheduleStatus} scheduleActions={swapProps ? onChooseDay => <WorkoutDaySwap key={`${workout!.version.id}:${date}`} {...swapProps} variant="menu" onChooseDay={onChooseDay} /> : undefined} day={day} days={workoutDays} planTitle={workout ? workout.plan.name : 'Full body'} planGuidance={workout?.version.guidance || undefined} date={date} today={today}

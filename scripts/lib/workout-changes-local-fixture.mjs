@@ -23,7 +23,7 @@ export async function workoutChangesFixture() {
       const client = createClient(config.apiUrl, config.publicKey, { auth: { persistSession: false, autoRefreshToken: false } })
       const login = await client.auth.signInWithPassword({ email, password })
       assert.ifError(login.error)
-      return { client, owner: made.data.user.id, session: login.data.session }
+      return { client, owner: made.data.user.id, session: login.data.session, password }
     }
     const a = await account(), b = await account()
     const entries = [

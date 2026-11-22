@@ -1,3 +1,5 @@
+import { cycleRecapKey, readCycleRecap } from '../domain/cycle-recap.ts'
+import type { CycleRecap } from '../domain/cycle-recap.ts'
 import type { DaySwap, ScheduleExpectation } from '../domain/day-swaps.ts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isMealEnergy } from '../domain/food-energy.ts'
@@ -10,7 +12,7 @@ import type { DayType, Meal, MealStatus, SetResult, WorkoutSession } from '../do
 import type { ExerciseChange } from '../domain/exercise-changes.ts'
 import type { DiaryOp } from '../domain/diary.ts'
 
-export type DiaryTable = 'workout_set_logs' | 'meal_logs' | 'diary_days' | 'workout_sessions' | 'workout_changes' | 'workout_day_swaps'
+export type DiaryTable = 'workout_set_logs' | 'meal_logs' | 'diary_days' | 'workout_sessions' | 'workout_changes' | 'workout_day_swaps' | 'workout_cycle_recaps' | 'workout_cycle_interruptions'
 export type RowKey = Record<string, string | number>
 export type Row = Record<string, unknown>
 
@@ -18,7 +20,7 @@ export type Row = Record<string, unknown>
 /** Righe cambiate dopo un istante, più gli ID delle sedute ancora attive (per riconoscere quelle annullate altrove). */
 /** Numero di righe per tabella sul server: rivela le cancellazioni, che le righe cambiate non mostrano. */
 export interface DiaryCounts { sessions: number; sets: number; meals: number; days: number }
-export interface DiaryChanges { sessions: unknown[]; sets: unknown[]; meals: unknown[]; days: unknown[]; swaps?: DaySwap[]; changes?: ExerciseChange[]; activeSessionIds: string[]; cursor: string | null; counts?: DiaryCounts }
+export interface DiaryChanges { sessions: unknown[]; sets: unknown[]; meals: unknown[]; days: unknown[]; cycleRecaps?: DiaryData['cycleRecaps']; interruptedCycles?: string[]; swaps?: DaySwap[]; changes?: ExerciseChange[]; activeSessionIds: string[]; cursor: string | null; counts?: DiaryCounts }
 
 /** Righe conosciute dalla copia confermata: una revisione per riga del server. */
 export function countsOf(revisions: Record<string, number>): DiaryCounts {
@@ -33,6 +35,8 @@ export function countsOf(revisions: Record<string, number>): DiaryCounts {
 }
 
 export interface DiaryTransport {
+  finishCycle?(recap: CycleRecap, planRevision: number, revisions: Record<string, number>, signal: AbortSignal): Promise<Row>
+  viewRecap?(key: string, signal: AbortSignal): Promise<Row | null>
   startFree?(args: { sessionId: string; date: string; timeZone: string }, signal: AbortSignal): Promise<Row>
   swap?(op: Extract<DiaryOp, { type: 'swap' | 'undo-swap' }>, signal: AbortSignal): Promise<DaySwap>
   editSession?(op: Extract<DiaryOp, { type: 'session-edit' }>, setRevisions: Record<string, number>, signal: AbortSignal): Promise<Row>
@@ -58,9 +62,27 @@ export class DiaryFailure extends Error {
   readonly kind: 'conflict' | 'rejected' | 'unavailable' | 'session'
   constructor(kind: DiaryFailure['kind']) { super(kind); this.kind = kind }
 }
+export class ClosedWorkoutCycle extends DiaryFailure {
+  constructor() { super('rejected') }
+}
+
+export async function workoutDiaryHash(revisions: Record<string, number>) {
+  const keys = Object.keys(revisions).filter(key => key.startsWith('session:') || key.startsWith('set:')).sort()
+  const text = keys.map(key => `${key}=${revisions[key]}`).join('\n')
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
+}
 
 const bad = (): never => { throw new DiaryFailure('unavailable') }
 function record(value: unknown): Row { return value && typeof value === 'object' && !Array.isArray(value) ? value as Row : bad() }
+export function recapFromRow(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const row = value as Row
+  const payload = readCycleRecap(row.payload)
+  if (!payload || payload.key !== row.recap_key) return null
+  const { schema, key, title, report } = payload
+  return { schema, key, title, report, ...(row.viewed === false ? { unseen: true as const } : {}) }
+}
 function string(value: unknown): string { return typeof value === 'string' ? value : bad() }
 function id(value: unknown): string { const key = string(value); return isExerciseId(key) ? key : bad() }
 function revision(value: unknown): number { return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : bad() }
@@ -69,6 +91,11 @@ function nullableNumber(value: unknown): number | null {
   if (value === null) return null
   const number = typeof value === 'string' ? Number(value) : value
   return typeof number === 'number' && Number.isFinite(number) && number >= 0 ? number : bad()
+}
+
+/** PostgREST può restituire un numero come stringa. Il campo vuoto resta distinto da zero. */
+export function sameLoggedSet(row: Row, values: { load: number | null; amount: number | null; completed: boolean }) {
+  return nullableNumber(row.load) === values.load && nullableNumber(row.amount) === values.amount && row.completed === values.completed
 }
 function timestamp(value: unknown): string { const key = string(value); return Number.isFinite(Date.parse(key)) ? key : bad() }
 const dayTypes = ['training', 'rest'], statuses = ['unrecorded', 'followed', 'modified', 'skipped']
@@ -102,8 +129,13 @@ export function sessionFromRow(value: unknown): { session: WorkoutSession; revis
   const day = dayFromSnapshot(free ? id(row.id) : id(row.day_id), parsed)
   const results = Object.fromEntries(day.exercises.map(exercise => [exercise.id, Array.from({ length: totalSets(exercise) }, (): SetResult => ({ load: '', amount: '', completed: false }))]))
   const note = string(row.note ?? '')
-  const session: WorkoutSession = { id: id(row.id), ...(free ? { kind: 'free' as const } : { planId: id(row.plan_id) }), ...(row.version_id ? { versionId: id(row.version_id) } : {}), ...(row.time_zone ? { timeZone: string(row.time_zone) } : {}), date: date(row.diary_date), day, startedAt: timestamp(row.started_at), results,
-    ...(row.status === 'completed' ? { completedAt: timestamp(row.completed_at) } : {}), ...(note ? { note } : {}) }
+  const machines = record(row.different_machines ?? {})
+  const differentMachines = Object.fromEntries(day.exercises.filter(exercise => machines[exercise.id] === exercise.exerciseId)
+    .map(exercise => [exercise.id, exercise.exerciseId]))
+  const cycle = row.cycle_start && typeof row.cycle_weeks === 'number' ? { start: date(row.cycle_start), weeks: row.cycle_weeks } : undefined
+  const session: WorkoutSession = { id: id(row.id), ...(cycle ? { cycle } : {}), ...(row.cycle_recorded === true ? { cycleRecorded: true } : {}), ...(free ? { kind: 'free' as const } : { planId: id(row.plan_id) }), ...(row.version_id ? { versionId: id(row.version_id) } : {}), ...(row.time_zone ? { timeZone: string(row.time_zone) } : {}), date: date(row.diary_date), day, startedAt: timestamp(row.started_at), results,
+    ...(row.status === 'completed' ? { completedAt: timestamp(row.completed_at) } : {}), ...(note ? { note } : {}),
+    ...(Object.keys(differentMachines).length ? { differentMachines } : {}), ...(row.is_trial === true ? { trial: true } : {}) }
   return { session, revision: revision(row.revision) }
 }
 
@@ -211,6 +243,8 @@ export function mergeDiary(base: DiaryData, baseRevisions: Record<string, number
     revisions[`set:${set.sessionId}:${set.prescriptionId}:${set.index}`] = set.revision
   }
   const data: DiaryData = { sessions: [...sessions.values()], mealLogs: { ...base.mealLogs }, dayTypes: { ...base.dayTypes }, swaps: changes.swaps ?? base.swaps ?? [], changes: changes.changes ?? base.changes ?? [] }
+  if (changes.interruptedCycles || base.interruptedCycles) data.interruptedCycles = changes.interruptedCycles ?? base.interruptedCycles
+  if (changes.cycleRecaps || base.cycleRecaps) data.cycleRecaps = changes.cycleRecaps ?? base.cycleRecaps
   for (const raw of changes.meals) { const meal = mealLogFromRow(raw); data.mealLogs[mealLogKey(meal.date, meal.log.mealId)] = meal.log; revisions[`meal:${meal.date}:${meal.log.mealId}`] = meal.revision }
   for (const raw of changes.days) { const day = dayFromRow(raw); data.dayTypes[day.date] = day.dayType; revisions[`day:${day.date}`] = day.revision }
   data.sessions.sort((a, b) => a.date.localeCompare(b.date) || a.startedAt.localeCompare(b.startedAt))
@@ -220,9 +254,15 @@ export function mergeDiary(base: DiaryData, baseRevisions: Record<string, number
 /** Ricostruisce la vista confermata dal server e le revisioni lette per ogni riga. */
 export function buildDiary(sessions: unknown[], sets: unknown[], meals: unknown[], days: unknown[]) {
   const data = emptyDiary(), revisions: Record<string, number> = {}
-  for (const raw of sessions) { const { session, revision } = sessionFromRow(raw); data.sessions.push(session); revisions[`session:${session.id}`] = revision }
+  const sessionsById = new Map<string, WorkoutSession>()
+  for (const raw of sessions) {
+    const { session, revision } = sessionFromRow(raw)
+    sessionsById.set(session.id, session)
+    data.sessions.push(session)
+    revisions[`session:${session.id}`] = revision
+  }
   for (const raw of sets) {
-    const set = setFromRow(raw), session = data.sessions.find(item => item.id === set.sessionId)
+    const set = setFromRow(raw), session = sessionsById.get(set.sessionId)
     const results = session?.results[set.prescriptionId]
     if (!results || set.index >= results.length) bad()
     results![set.index] = set.result
@@ -235,9 +275,11 @@ export function buildDiary(sessions: unknown[], sets: unknown[], meals: unknown[
 }
 
 const columns: Record<DiaryTable, string> = {
+  workout_cycle_recaps: 'owner_id,recap_key,payload,viewed',
+  workout_cycle_interruptions: 'owner_id,plan_id,cycle_start,cycle_weeks',
   workout_day_swaps: 'id,owner_id,plan_id,version_id,source_date,target_date,source_day_id,target_day_id,time_zone,cancelled,updated_at',
   workout_changes: 'id,owner_id,change_doc,updated_at',
-  workout_sessions: 'id,owner_id,session_kind,plan_id,version_id,day_id,diary_date,time_zone,day_snapshot,status,started_at,completed_at,note,revision,updated_at',
+  workout_sessions: 'id,owner_id,session_kind,plan_id,version_id,day_id,diary_date,time_zone,cycle_recorded,cycle_start,cycle_weeks,day_snapshot,status,started_at,completed_at,note,different_machines,is_trial,revision,updated_at',
   workout_set_logs: 'id,owner_id,session_id,prescription_id,exercise_id,change_id,set_index,load,amount,completed,revision,updated_at',
   meal_logs: 'id,owner_id,diary_date,meal_id,meal_plan_id,status,note,day_type,meal_snapshot,revision,updated_at',
   diary_days: 'owner_id,diary_date,day_type,revision,updated_at',
@@ -255,6 +297,7 @@ export function createDiaryTransport(client: SupabaseClient, owner: string): Dia
     const code = error.code ?? ''
     // Secondo fattore mancante (RPC definer): l'operazione resta in coda fino alla verifica.
     if (code === '42501' && error.message === 'MFA required') return new DiaryFailure('session')
+    if (code === '22023' && error.message === 'Workout cycle already closed') return new ClosedWorkoutCycle()
     return new DiaryFailure(['PT409', '23505'].includes(code) ? 'conflict'
       : ['23514', '22023', '22P02', '23503', '42501', '55000', '22003'].includes(code) ? 'rejected' : 'unavailable')
   }
@@ -272,7 +315,8 @@ export function createDiaryTransport(client: SupabaseClient, owner: string): Dia
     const auth = await token(signal), rows: Row[] = []
     for (let offset = 0; ; offset += 500) {
       const query = client.from(table).select(columns[table]).eq('owner_id', owner)
-      const { data, error } = await (since ? query.gt('updated_at', since) : query).order(order).range(offset, offset + 499)
+      for (const column of order.split(',')) query.order(column)
+      const { data, error } = await (since ? query.gt('updated_at', since) : query).range(offset, offset + 499)
         .setHeader('Authorization', `Bearer ${auth}`).setHeader('X-Peppitness-Diary', 'free-v1').abortSignal(signal).retry(false)
       signal.throwIfAborted()
       if (error) throw failure(error)
@@ -281,7 +325,30 @@ export function createDiaryTransport(client: SupabaseClient, owner: string): Dia
       if ((data as unknown[]).length < 500) return rows
     }
   }
+  const loadCycleRecaps = async (signal: AbortSignal) =>
+    Object.fromEntries((await pages('workout_cycle_recaps', 'recap_key', signal)).map(recapFromRow).flatMap(recap => recap ? [[recap.key, recap]] : []))
+  const loadInterruptedCycles = async (signal: AbortSignal) =>
+    (await pages('workout_cycle_interruptions', 'plan_id,cycle_start,cycle_weeks', signal))
+      .map(row => cycleRecapKey(id(row.plan_id), { start: date(row.cycle_start), weeks: Number(row.cycle_weeks) }))
+
   return {
+    async finishCycle({ schema, key, title, report }, planRevision, revisions, signal) {
+      const auth = await token(signal)
+      const hash = await workoutDiaryHash(revisions)
+      const { data, error } = await client.rpc('finish_workout_cycle', {
+        p_recap_key: key, p_payload: { schema, key, title, report }, p_plan_revision: planRevision, p_diary_hash: hash,
+      }).setHeader('Authorization', `Bearer ${auth}`).abortSignal(signal).retry(false)
+      signal.throwIfAborted()
+      if (error) throw failure(error)
+      return owned(data)
+    },
+    async viewRecap(key, signal) {
+      const auth = await token(signal)
+      const { data, error } = await client.from('workout_cycle_recaps').update({ viewed: true }).eq('owner_id', owner).eq('recap_key', key).select(columns.workout_cycle_recaps)
+        .setHeader('Authorization', `Bearer ${auth}`).abortSignal(signal).retry(false).maybeSingle()
+      if (error) throw failure(error)
+      return data === null ? null : owned(data)
+    },
     async startFree(args, signal) {
       const auth = await token(signal)
       const { data, error } = await client.rpc('start_free_workout_session', { p_session_id: args.sessionId, p_diary_date: args.date, p_time_zone: args.timeZone })
@@ -334,6 +401,8 @@ export function createDiaryTransport(client: SupabaseClient, owner: string): Dia
       const full = buildDiary(sessions, sets, meals, days)
       full.data.swaps = (await pages('workout_day_swaps', 'id', signal)).map(swapFromRow)
       full.data.changes = changes
+      full.data.cycleRecaps = await loadCycleRecaps(signal)
+      full.data.interruptedCycles = await loadInterruptedCycles(signal)
       return { ...full, cursor: latestCursor(null, [...sessions, ...sets, ...meals, ...days]) }
     },
     async loadChanges(since, signal) {
@@ -361,8 +430,11 @@ export function createDiaryTransport(client: SupabaseClient, owner: string): Dia
         if (countError) throw failure(countError)
         return typeof rows === 'number' ? rows : bad()
       }
-      const counts = { sessions: await count('workout_sessions'), sets: await count('workout_set_logs'), meals: await count('meal_logs'), days: await count('diary_days') }
-      return { sessions, sets, meals, days, changes, swaps: (await pages('workout_day_swaps', 'id', signal)).map(swapFromRow), activeSessionIds, cursor: latestCursor(null, [...sessions, ...sets, ...meals, ...days]), counts }
+      const [sessionCount, setCount, mealCount, dayCount] = await Promise.all([
+        count('workout_sessions'), count('workout_set_logs'), count('meal_logs'), count('diary_days'),
+      ])
+      const counts = { sessions: sessionCount, sets: setCount, meals: mealCount, days: dayCount }
+      return { sessions, sets, meals, days, changes, cycleRecaps: await loadCycleRecaps(signal), interruptedCycles: await loadInterruptedCycles(signal), swaps: (await pages('workout_day_swaps', 'id', signal)).map(swapFromRow), activeSessionIds, cursor: latestCursor(null, [...sessions, ...sets, ...meals, ...days]), counts }
     },
     async start(args, signal) {
       const auth = await token(signal)

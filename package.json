@@ -31,6 +31,7 @@
     "test:diary:browser": "node scripts/diary-browser-check.mjs",
     "test:workout-changes:local": "node --experimental-strip-types scripts/workout-changes-local-check.mjs",
     "test:workout-changes:browser": "node --experimental-strip-types scripts/workout-changes-browser-check.mjs",
+    "test:workout-history:local": "node --experimental-strip-types scripts/workout-history-local-check.mjs",
     "test:free-workouts:local": "node --experimental-strip-types scripts/free-workouts-local-check.mjs",
     "test:free-workouts:browser": "node --experimental-strip-types scripts/free-workouts-browser-check.mjs",
     "test:day-swaps:local": "node --experimental-strip-types scripts/day-swaps-local-check.mjs",
@@ -40,6 +41,7 @@
     "test:wizard:browser": "node scripts/wizard-browser-check.mjs",
     "test:morning:local": "node --experimental-strip-types scripts/morning-routine-local-check.mjs",
     "test:morning:browser": "node --experimental-strip-types scripts/morning-routine-browser-check.mjs",
+    "test:morning-timer:browser": "node scripts/morning-timer-browser-check.mjs",
     "test:pwa:browser": "node scripts/pwa-browser-check.mjs",
     "test:mfa:local": "node --experimental-strip-types scripts/mfa-api-local-check.mjs",
     "test:diary:incremental:local": "node --experimental-strip-types scripts/diary-incremental-local-check.mjs",
@@ -75,7 +77,7 @@
     "supabase": "2.118.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.71.0",
-    "vite": "7.3.6",
+    "vite": "7.3.8",
     "vite-plugin-pwa": "1.3.0"
   }
 }
