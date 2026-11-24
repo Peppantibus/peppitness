@@ -40,6 +40,7 @@ const paths = {
   sliders: 'M4 7h9m4 0h3M4 17h3m4 0h9M15 5v4M9 15v4',
   more: 'M5 12h.5M11.75 12h.5M18.5 12h.5',
   copy: 'M9 9h11v11H9zM5 15V4h11',
+  link: 'M10 13.5l4-4M8 15l-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2 2 2-2a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0',
   trash: 'M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3',
   arrowUp: 'M12 19V5m-6 6 6-6 6 6',
   arrowDown: 'M12 5v14m-6-6 6 6 6-6',

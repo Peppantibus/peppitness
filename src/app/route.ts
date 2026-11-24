@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from 'react'
 import type { HistoryTab } from '../domain/workout-history'
+import { isExerciseId } from '../domain/exercises'
 
 export type Section = 'dieta' | 'scheda'
 
@@ -10,6 +11,10 @@ export function navigate(path: string) { window.location.hash = path }
 export function replaceRoute(path: string) { window.location.replace(`#${path}`) }
 
 const programRoutes = ['/scheda/programmi', '/scheda/programmi/nuovo', '/scheda/programmi/modifica', '/scheda/programmi/rinnova', '/scheda/programmi/riparti']
+export function programToOpen(route: string) {
+  const id = route.replace(/^\/scheda\/programmi\/apri\//, '')
+  return id !== route && isExerciseId(id) ? id : undefined
+}
 
 /** Rotta corrente (hash) e pagine che ne derivano. */
 export function useRoute() {
@@ -26,7 +31,7 @@ export function useRoute() {
   return {
     route, section, lastSection,
     isCatalog: route === '/scheda/catalogo',
-    isPrograms: programRoutes.includes(route),
+    isPrograms: programRoutes.includes(route) || Boolean(programToOpen(route)),
     isProgramStarter: route === '/scheda/programmi/riparti',
     isMealPlans: route === '/dieta/piani' || route === '/dieta/piani/nuovo',
     isProgress: route === '/scheda/progressi',

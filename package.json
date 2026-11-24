@@ -28,6 +28,7 @@
     "test:meal-energy:local": "node --experimental-strip-types scripts/meal-energy-api-local-check.mjs",
     "test:exercises:browser": "node scripts/exercises-browser-check.mjs",
     "test:programs:browser": "node scripts/programs-browser-check.mjs",
+    "test:program-share:local": "node --experimental-strip-types scripts/program-share-local-check.mjs",
     "test:diary:browser": "node scripts/diary-browser-check.mjs",
     "test:workout-changes:local": "node --experimental-strip-types scripts/workout-changes-local-check.mjs",
     "test:workout-changes:browser": "node --experimental-strip-types scripts/workout-changes-browser-check.mjs",

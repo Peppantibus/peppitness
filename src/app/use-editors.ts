@@ -6,7 +6,7 @@ import type { MealWizardStep } from '../features/MealPlanWizard'
 import type { WizardStep } from '../features/ProgramWizard'
 import type { PlansState, PlansStore } from '../persistence/plans-store'
 import type { ProgramsState, ProgramsStore } from '../persistence/programs-store'
-import { replaceRoute } from './route'
+import { programToOpen, replaceRoute } from './route'
 
 type Mode = 'wizard' | 'advanced'
 
@@ -45,10 +45,12 @@ export function useEditors({ route, programs, plans, workout, today }: {
       }
       replaceRoute('/scheda/programmi')
     }
-    if (route === '/scheda/programmi/modifica' && programsStore && programsReady && !opening.current) {
+    const openPlan = programToOpen(route)
+    if ((route === '/scheda/programmi/modifica' || openPlan) && programsStore && programsReady && !opening.current) {
       // Dalla Scheda: apre la versione in uso; il database decide se aggiornarla o crearne una nuova.
-      const item = index.find(value => value.plan.id === followedProgram)
-      const target = item?.versions.find(version => version.id === item.plan.activeVersionId) ?? item?.versions[0]
+      const item = index.find(value => value.plan.id === (openPlan ?? followedProgram))
+      const target = openPlan && item?.versions[0]?.status === 'draft' ? item.versions[0]
+        : item?.versions.find(version => version.id === item.plan.activeVersionId) ?? item?.versions[0]
       if (programDocument || !target) { replaceRoute('/scheda/programmi'); return }
       opening.current = true
       void programsStore.open(target.id).then(() => {

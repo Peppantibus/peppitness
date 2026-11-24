@@ -50,6 +50,7 @@ import { useSettings } from './persistence/use-settings'
 import { useMorningRoutine } from './persistence/use-morning-routine'
 
 const Programs = lazy(() => import('./features/ProgramEditor').then(module => ({ default: module.Programs })))
+const ProgramShareDialog = lazy(() => import('./features/ProgramShareDialog').then(module => ({ default: module.ProgramShareDialog })))
 const MorningRoutinePage = lazy(() => import('./features/MorningRoutinePage').then(module => ({ default: module.MorningRoutinePage })))
 const ExerciseCatalog = lazy(() => import('./features/ExerciseCatalog').then(module => ({ default: module.ExerciseCatalog })))
 const MealPlans = lazy(() => import('./features/MealPlans').then(module => ({ default: module.MealPlans })))
@@ -103,6 +104,7 @@ export function App() {
   const toastId = useRef(0)
   const [discardingSessionId, setDiscardingSessionId] = useState<string | null>(null)
   const [summarySessionId, setSummarySessionId] = useState<string | null>(null)
+  const [shareWorkout, setShareWorkout] = useState<typeof workout>(null)
 
   // Gruppi muscolari letti online conservati nella copia offline della scheda.
   useEffect(() => {
@@ -232,7 +234,11 @@ export function App() {
     {plans.state.message && showDaily && <p className="small muted plans-message" role="status">{plans.state.message}</p>}
     {configured && (showDaily || isSession) && <SyncStatus store={diary.store} state={diary.state} />}
     {showDaily && <>
-      <div className="day-header"><h1>{section === 'dieta' ? 'La tua dieta' : 'La tua scheda'}<span className="heading-dot">.</span></h1><SectionMenu section={section} full={configured} current={section === 'scheda' ? workout?.plan.name : menu.mealPlan?.name} /></div>
+      <div className="day-header"><h1>{section === 'dieta' ? 'La tua dieta' : 'La tua scheda'}<span className="heading-dot">.</span></h1><SectionMenu section={section} full={configured} current={section === 'scheda' ? workout?.plan.name : menu.mealPlan?.name}
+        onShare={section === 'scheda' && workout ? () => setShareWorkout(workout) : undefined} /></div>
+      {route === '/scheda' && shareWorkout && <Suspense fallback={<p role="status">Apertura della condivisione…</p>}>
+        <ProgramShareDialog planId={shareWorkout.plan.id} versions={[shareWorkout.version]} onClose={() => setShareWorkout(null)} />
+      </Suspense>}
       {showCycleEnd && workoutToday}
       <DatePicker date={date} onChange={setDate} today={today} planned={section === 'scheda' ? schedule.trainingDates : []} done={section === 'scheda' ? schedule.sessionDates : menu.mealDates} doneLabel={section === 'scheda' ? value => view.sessions.some(session => session.date === value && session.completedAt && session.kind !== 'free') ? 'seduta completata' : 'allenamento libero completato' : 'pasti registrati'} />
       <DateContext date={date} today={today} onToday={() => setDate(today)} />

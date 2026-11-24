@@ -11,6 +11,7 @@ export interface PrescriptionDraft {
 }
 export interface ProgramDay { id: string; label: string; title: string; note: string; exercises: PrescriptionDraft[] }
 export interface ProgramDocument { planId: string; id: string; title: string; guidance: string; days: ProgramDay[] }
+export type ProgramPreviewDocument = Pick<ProgramDocument, 'title' | 'guidance' | 'days'>
 /** Ciclo: primo giorno e durata in settimane; la settimana tipo si ripete per tutto il ciclo. */
 export interface ProgramCycle { start: string; weeks: number }
 export interface ProgramRoot { id: string; name: string; revision: number; activeVersionId: string | null; archivedAt: string | null; cycle?: ProgramCycle | null; updatedAt?: string | null }
