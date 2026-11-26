@@ -72,12 +72,13 @@ const go = async (path, selector) => {
   await ready(selector)
 }
 const tabButton = name => `.workout-history-tabs button:nth-child(${['attuale', 'passati', 'liberi'].indexOf(name) + 1})`
+// Lo storico deve continuare a leggere anche le selezioni precedenti al calendario.
 const chooseProgram = async program => {
-  const id = JSON.stringify(program.document.planId)
-  await go('/scheda', '.plan-selector select')
-  await tab.until(`[...document.querySelectorAll('.plan-selector option')].some(item => item.value === ${id})`)
-  await tab.evaluate(`(()=>{const field=document.querySelector('.plan-selector select');field.value=${id};field.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await tab.until(`document.querySelector('.plan-selector select')?.value === ${id} && !document.querySelector('.plan-selector select:disabled')`)
+  await follow(program.document.planId)
+  const title = JSON.stringify(program.document.title)
+  await tab.evaluate('location.hash = "/scheda"')
+  await tab.send('Page.reload')
+  await tab.until(`[...document.querySelectorAll('.daily-program > p, .cycle-end-program, .cycle-upcoming .eyebrow')].some(item => item.textContent.startsWith(${title}))`)
 }
 
 async function changeDuration(title, weeks) {
@@ -236,8 +237,8 @@ try {
   check(saved?.report.featuredGroup === 'Petto', 'La progressione in evidenza resta nel Wrapped salvato')
   check(Object.keys((await createDiaryTransport(b.client, b.owner).loadAll(signal())).data.cycleRecaps).length === 0, 'Un altro account non legge il riepilogo')
   await tab.click('.cycle-deck-header a')
-  await ready('.plan-selector select')
   const newProgram = `.cycle-end-primary[href="${createWorkoutProgramHref}"]`
+  await ready(newProgram)
   check(await tab.evaluate(`!document.querySelector('${openWrapped}') && !!document.querySelector('${newProgram}')`), 'Dopo la visione la Scheda propone la creazione di un nuovo programma')
   await go(historyRoute('attuale'), '.workout-history-empty')
   check(await tab.evaluate(`!document.querySelector('.workout-history-wrapped') && document.querySelector('.workout-history-empty').textContent.includes('concluso')`), 'Attuale non mostra il programma concluso ancora selezionato')
@@ -341,7 +342,7 @@ try {
   const copiedDays = await result(a.client.from('workout_days').select('id,label,title').eq('version_id', copy.active_version_id))
   check(copiedDays[0]?.id !== complete.day.id && copiedDays[0]?.title === complete.day.title, 'La copia contiene la struttura con nuove identità')
   check((await transport.loadAll(signal())).data.cycleRecaps[recapKey]?.report.sessions === 6, 'Lo storico e il Wrapped del programma di origine restano insieme')
-  await chooseProgram({ document: { planId: copy.id } })
+  await chooseProgram({ document: { planId: copy.id, title } })
   await ready('.cycle-upcoming')
   const startingDate = formatDate(start, { weekday: 'long', day: 'numeric', month: 'long' })
   check(await tab.evaluate(`document.querySelector('.cycle-upcoming').textContent.includes(${JSON.stringify(startingDate)}) && !document.querySelector('.workout-summary')`), 'Prima della data di inizio la Scheda mostra quando parte il nuovo ciclo')

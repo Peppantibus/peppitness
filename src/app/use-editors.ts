@@ -29,7 +29,7 @@ export function useEditors({ route, programs, plans, workout, today }: {
   const opening = useRef(false)
 
   const programsStore = programs.store, programsReady = programs.state.phase === 'ready', programDocument = programs.state.document, index = programs.state.index
-  const plansStore = plans.store, plansReady = plans.state.phase === 'ready', mealEditor = plans.state.editor.phase, followedProgram = plans.state.selection?.workoutPlanId
+  const plansStore = plans.store, plansReady = plans.state.phase === 'ready', mealEditor = plans.state.editor.phase, followedProgram = workout?.plan.id ?? plans.state.selection?.workoutPlanId
   useEffect(() => {
     // Lo stato degli editor cambia qui di proposito: il collegamento si consuma solo quando lo store,
     // caricato su richiesta, è pronto. Ogni ramo sostituisce subito la rotta, quindi non si ripete.

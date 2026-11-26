@@ -6,7 +6,7 @@ import { PlansStore } from './plans-store'
 import { createProgramsRepository } from './programs-repository'
 import type { PlansState } from './plans-store'
 
-const unavailable: PlansState = { phase: 'ready', programs: [], selection: null, workout: null, mealPlans: [], selecting: false, cached: false, message: '', editor: { phase: 'closed', draft: null, base: null, remote: null, message: '' } }
+const unavailable: PlansState = { phase: 'ready', programs: [], selection: null, workout: null, plannedWorkouts: [], dailyWorkoutChoice: null, mealPlans: [], selecting: false, cached: false, message: '', editor: { phase: 'closed', draft: null, base: null, remote: null, message: '' } }
 const subscribeUnavailable = () => () => undefined
 const getUnavailable = () => unavailable
 

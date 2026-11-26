@@ -18,6 +18,7 @@ export interface ProgramsRepository {
   revise(input: RevisionInput, signal: AbortSignal): Promise<RevisionResult>
   /** Inizio e durata del ciclo, con revisione letta + 1 del programma. */
   setCycle(plan: ProgramRoot, cycle: ProgramCycle | null, signal: AbortSignal): Promise<ProgramRoot>
+  setSchedule?(planId: string, enabled: boolean, signal: AbortSignal): Promise<ProgramRoot>
   extendCycle?(plan: ProgramRoot, weeks: number, signal: AbortSignal): Promise<ProgramRoot>
   deletePlans(planId: string | null, signal: AbortSignal): Promise<number>
 }
@@ -41,7 +42,9 @@ function root(row: Row): ProgramRoot {
   const start = row.cycle_start ?? null, weeks = row.cycle_weeks ?? null
   const cycle = start === null && weeks === null ? null
     : typeof start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(start) && typeof weeks === 'number' && Number.isInteger(weeks) && weeks >= 1 && weeks <= 52 ? { start, weeks } : fail()
-  const result = { id: id(row.id), name: string(row.name), revision: positive(row.revision), activeVersionId: nullableId(row.active_version_id), archivedAt: timestamp(row.archived_at), cycle, updatedAt: optionalTimestamp(row.updated_at) }
+  const scheduleEnabled = row.schedule_enabled
+  if (scheduleEnabled !== undefined && scheduleEnabled !== null && typeof scheduleEnabled !== 'boolean') return fail()
+  const result = { id: id(row.id), name: string(row.name), revision: positive(row.revision), activeVersionId: nullableId(row.active_version_id), archivedAt: timestamp(row.archived_at), cycle, updatedAt: optionalTimestamp(row.updated_at), ...(scheduleEnabled !== undefined ? { scheduleEnabled } : {}) }
   if (!result.name.trim() || [...result.name].length > 160) fail()
   return result
 }
@@ -65,7 +68,7 @@ function ordered(rows: Row[]) {
   if (sorted.some((row, index) => row.position !== index)) fail()
   return sorted
 }
-const planColumns = 'id,owner_id,name,revision,active_version_id,archived_at,cycle_start,cycle_weeks,updated_at'
+const planColumns = 'id,owner_id,name,revision,active_version_id,archived_at,cycle_start,cycle_weeks,updated_at,schedule_enabled'
 const versionColumns = 'id,owner_id,plan_id,title,guidance,version_number,revision,status,published_at,updated_at'
 const dayColumns = 'id,owner_id,version_id,position,label,title,note'
 const prescriptionColumns = 'id,owner_id,day_id,exercise_id,position,exercise_snapshot,mode,sets,optional_sets,reps_min,reps_max,duration_seconds,rest_seconds,rir,rpe,note'
@@ -170,6 +173,15 @@ export function createProgramsRepository(client: SupabaseClient, owner: string):
       if (error) throw failure(error)
       if (!data) throw new ProgramsFailure('conflict')
       return root(owned(data, owner))
+    },
+    async setSchedule(planId, enabled, signal) {
+      const token = await access(signal)
+      const { data, error } = await client.rpc('set_workout_schedule', { p_plan_id: planId, p_enabled: enabled })
+        .setHeader('Authorization', `Bearer ${token}`).abortSignal(signal).retry(false)
+      if (error) throw failure(error)
+      const plan = root(owned(Array.isArray(data) && data.length === 1 ? data[0] : data, owner))
+      if (plan.id !== planId || plan.scheduleEnabled !== enabled) fail()
+      return plan
     },
     async extendCycle(plan, weeks, signal) {
       if (!plan.cycle || !Number.isInteger(weeks) || weeks <= plan.cycle.weeks || weeks > 52) throw new ProgramsFailure('invalid')

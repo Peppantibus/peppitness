@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react'
+import { createContext, lazy, Suspense, useContext, useEffect, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { BrandLogo } from '../components/BrandLogo'
+import { parseProgramShareHash, programShareHash } from '../app/program-share-route'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getSupabaseClient } from './client'
 import { authErrorMessage } from './errors'
@@ -11,6 +12,8 @@ import { forgotHash } from './recovery-url'
 import { MfaGate } from './MfaGate'
 import { observeSession } from './session'
 import type { AuthState } from './session'
+
+const SharedProgram = lazy(() => import('../features/SharedProgram').then(module => ({ default: module.SharedProgram })))
 
 interface AuthContextValue { state: AuthState; client: SupabaseClient | null; logoutUnconfirmed: boolean; reportLogoutFailure: () => void }
 const AuthContext = createContext<AuthContextValue>({ state: { status: 'unconfigured', session: null }, client: null, logoutUnconfirmed: false, reportLogoutFailure: () => undefined })
@@ -38,7 +41,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const forgot = hash === forgotHash
   const signedIn = state.status === 'signed-in'
   const home = !hash || hash === '#/' || hash === legacyLandingHash
-  // Dopo l'accesso le rotte pubbliche non esistono nell'app: si apre la Dieta.
+  const share = parseProgramShareHash(hash)
+  const showSharePreview = Boolean(share && (!share.login || !client))
   useEffect(() => {
     if (!signedIn || recovering || forgot) return
     if (home || hash === signInHash) window.location.replace('#/dieta')
@@ -50,9 +54,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [state.status, home, hash, recovering])
   const showLanding = state.status === 'signed-out' && Boolean(client) && home && !recovering
   useEffect(() => {
-    if (state.status === 'signed-out') document.title = showLanding ? 'peppitness · Un giorno alla volta' : 'Accedi · peppitness'
-  }, [state.status, showLanding])
+    if (state.status === 'signed-out' && !showSharePreview) document.title = showLanding ? 'peppitness · Un giorno alla volta' : 'Accedi · peppitness'
+  }, [state.status, showLanding, showSharePreview])
   if (recovering && client) return <PasswordRecovery key={recoveryRevision()} />
+  if (showSharePreview) return <Suspense fallback={<main id="main-content"><p role="status">Caricamento della scheda…</p></main>}>
+    <SharedProgram key={share?.token} token={share?.token ?? null} />
+  </Suspense>
+  if (signedIn && share?.token && client) return <MfaGate client={client} session={state.session} requireOnline
+    onExit={() => window.location.replace(programShareHash(share.token!))}>
+    <ReturnToSharedProgram token={share.token} />
+  </MfaGate>
   if (state.status === 'unconfigured') return children
   if (signedIn && !forgot) return client ? <MfaGate client={client} session={state.session}>{children}</MfaGate> : children
   if (showLanding) return <Landing />
@@ -62,8 +73,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
       {forgot && client ? <ForgotPassword client={client} /> : state.status === 'loading' ? <><h1 id="auth-title">Il tuo spazio</h1><p role="status">Verifica dell’accesso…</p></>
         : state.status === 'error' ? <><h1 id="auth-title">Accesso non disponibile</h1><p role="alert">Non riesco a ripristinare la sessione. Controlla la connessione e riprova.</p><button className="button primary" onClick={() => window.location.reload()}>Riprova</button></>
           : client && <>{logoutUnconfirmed && <p role="status">Sei uscito da questo dispositivo. La chiusura della sessione online non è stata confermata.</p>}<SignIn client={client} /></>}
+      {share?.token && <p><a className="text-link" href={programShareHash(share.token)}>Torna alla scheda condivisa</a></p>}
     </section>
   </main>
+}
+
+function ReturnToSharedProgram({ token }: { token: string }) {
+  useEffect(() => { window.location.replace(programShareHash(token)) }, [token])
+  return <main id="main-content"><p role="status">Ritorno alla scheda condivisa…</p></main>
 }
 
 function SignIn({ client }: { client: SupabaseClient }) {
