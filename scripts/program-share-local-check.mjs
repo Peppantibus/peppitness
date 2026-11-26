@@ -6,17 +6,25 @@ import { resolve } from 'node:path'
 import { createClient } from '@supabase/supabase-js'
 import react from '@vitejs/plugin-react'
 import { build } from 'vite'
+import { shiftDate } from '../src/domain/dates.ts'
+import { workoutDaysFromProgram } from '../src/domain/diary.ts'
 import { newPrescription, programPayload } from '../src/domain/programs.ts'
+import { createDiaryTransport } from '../src/persistence/diary-repository.ts'
+import { DiaryStore, memoryStorage } from '../src/persistence/diary-store.ts'
 import { createExercisesRepository } from '../src/persistence/exercises-repository.ts'
 import { createProgramsRepository } from '../src/persistence/programs-repository.ts'
 import { appCsp, ensureChrome, openTab, serveStatic } from './lib/import-browser-harness.mjs'
 import { localWorkdir, projectRoot } from './lib/local-supabase.mjs'
 import { workoutChangesFixture } from './lib/workout-changes-local-fixture.mjs'
+import { totp } from './lib/totp.mjs'
 
-const configFile = await readFile(resolve(localWorkdir() ?? projectRoot, 'supabase/config.toml'), 'utf8')
+const workdir = localWorkdir()
+const testMfa = process.env.PEPPITNESS_TEST_SHARE_MFA === '1'
+assert.ok(!testMfa || workdir, 'Per la prova MFA indica uno stack QA locale dedicato con PEPPITNESS_SUPABASE_WORKDIR')
+const configFile = await readFile(resolve(workdir ?? projectRoot, 'supabase/config.toml'), 'utf8')
 const localProjectId = /^project_id\s*=\s*"([a-zA-Z0-9_-]+)"\s*$/m.exec(configFile)?.[1]
 assert.ok(localProjectId, 'ID dello stack Docker locale')
-const { config, a, b, document: original, cleanup } = await workoutChangesFixture()
+const { config, a, b, today, document: original, cleanup } = await workoutChangesFixture()
 const auth = { persistSession: false, autoRefreshToken: false }
 const anon = createClient(config.apiUrl, config.publicKey, { auth })
 const templateId = randomUUID()
@@ -33,7 +41,7 @@ const check = message => console.log(`PASS ${message}`)
 const repoB = createProgramsRepository(b.client, b.owner)
 const sharedTitle = 'Settimana A/B da condividere'
 const copyTitle = `${sharedTitle} (copia)`
-let tab, chrome, server
+let tab, chrome, server, restoreMfa
 const button = label => `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})`
 const click = async label => {
   await tab.until(`Boolean(${button(label)} && !${button(label)}.disabled)`, label)
@@ -79,8 +87,17 @@ try {
   ] }
   await rpc(a.client, 'save_workout_draft', { ...programPayload(source), p_expected_revision: 0 })
   await rpc(a.client, 'publish_workout_version', { p_version_id: source.id, p_expected_revision: 1, p_expected_plan_revision: 1 })
-  await result(a.client.from('workout_plans').update({ note: 'NOTA PRIVATA DEL PIANO', revision: 3 }).eq('id', source.planId))
+  const start = shiftDate(today, -2)
+  await result(a.client.from('workout_plans').update({ note: 'NOTA PRIVATA DEL PIANO', cycle_start: start, cycle_weeks: 3, revision: 3 }).eq('id', source.planId))
   await result(a.client.from('active_plans').update({ workout_plan_id: source.planId, revision: 2 }).eq('owner_id', a.owner))
+  const diary = new DiaryStore(createDiaryTransport(a.client, a.owner), memoryStorage(), a.owner)
+  const day = workoutDaysFromProgram(source)[0]
+  const sessionId = diary.startSession({ day, date: today, planId: source.planId, versionId: source.id, timeZone: 'Europe/Rome', cycle: { start, weeks: 3 } })
+  assert.ok(sessionId)
+  diary.updateSet(sessionId, day.exercises[0].id, 0, { load: '71', amount: '11', completed: true })
+  diary.setSessionNote(sessionId, 'REGISTRAZIONE PRIVATA SINTETICA')
+  diary.completeSession(sessionId)
+  try { await diary.flush(); assert.equal(diary.getSnapshot().pending, 0) } finally { diary.stop() }
   const bPlan = { ...source, planId: randomUUID(), id: randomUUID(), days: [
     { ...source.days[0], id: randomUUID(), exercises: [{ ...source.days[0].exercises[0], id: randomUUID(), exercise: { ...source.days[0].exercises[0].exercise, id: adoptedB } }] },
   ] }
@@ -135,15 +152,30 @@ try {
   const shareBefore = await rpc(anon, 'read_workout_program_share', tokenArg(token))
   assert.deepEqual(Object.keys(shareBefore).sort(), ['days', 'guidance', 'title'])
   assert.deepEqual(shareBefore.days.map(day => day.label), ['A', 'B'])
+  for (const day of shareBefore.days) {
+    assert.deepEqual(Object.keys(day).sort(), ['exercises', 'label', 'note', 'title'])
+    for (const item of day.exercises) {
+      assert.deepEqual(Object.keys(item).sort(), ['duration_seconds', 'exercise', 'exercise_key', 'note', 'optional_sets', 'reps_max', 'reps_min', 'rest_seconds', 'rir', 'rpe', 'sets'])
+      assert.deepEqual(Object.keys(item.exercise).sort(), ['equipment', 'load_convention', 'load_unit', 'mode', 'muscle_group', 'name', 'note', 'per_side', 'variant'])
+      assert.ok(Number.isSafeInteger(item.exercise_key))
+    }
+  }
   assert.equal(shareBefore.days[0].exercises[0].optional_sets, 2)
   assert.equal(shareBefore.days[0].exercises[0].rpe, 7.5)
   assert.equal(shareBefore.days[0].exercises[1].duration_seconds, 45)
-  for (const secret of [a.owner, a.session.user.email, source.planId, source.id, customA, templateId, 'NOTA PRIVATA', original.title]) {
+  for (const secret of [a.owner, a.session.user.email, source.planId, source.id, sessionId, start, customA, templateId, ...source.days.flatMap(day => [day.id, ...day.exercises.map(item => item.id)]), 'NOTA PRIVATA', 'REGISTRAZIONE PRIVATA', original.title]) {
     assert.ok(!JSON.stringify(shareBefore).includes(secret))
   }
   assert.equal(await rpc(anon, 'read_workout_program_share', tokenArg(randomUUID())), null)
   assert.ok((await anon.from('workout_plans').select('id')).error)
   assert.ok((await anon.rpc('save_workout_program_share', tokenArg(token))).error)
+  assert.ok((await anon.rpc('list_workout_program_shares', { p_plan_id: source.planId })).error)
+  assert.ok((await anon.rpc('revoke_workout_program_share', tokenArg(token))).error)
+  assert.ok((await anon.rpc('create_workout_program_share', { p_version_id: source.id, p_expected_revision: 2 })).error)
+  for (const table of ['workout_sessions', 'workout_set_logs', 'active_plans']) {
+    assert.ok((await anon.from(table).select('*')).error)
+    assert.deepEqual(await result(b.client.from(table).select('*').eq('owner_id', a.owner)), [])
+  }
   assert.deepEqual(await rpc(b.client, 'list_workout_program_shares', { p_plan_id: source.planId }), [])
   assert.ok((await b.client.rpc('create_workout_program_share', { p_version_id: source.id, p_expected_revision: 2 })).error)
   await rpc(b.client, 'revoke_workout_program_share', tokenArg(token))
@@ -160,6 +192,8 @@ try {
   assert.equal((await rpc(anon, 'read_workout_program_share', tokenArg(updateToken))).guidance, updated.guidance)
   await result(a.client.from('exercises').update({ name: 'Personale rinominato dopo invio', archived_at: new Date().toISOString(), revision: 2 }).eq('id', customA))
   assert.deepEqual(await rpc(anon, 'read_workout_program_share', tokenArg(token)), shareBefore)
+  const repoA = createProgramsRepository(a.client, a.owner)
+  const unchangedSource = await repoA.get(source.id, signal())
   check('Nuova versione condivisibile, link precedente e istruzioni congelati')
 
   await tab.evaluate('localStorage.clear()')
@@ -246,6 +280,10 @@ try {
   await click('Imposta durata e inizio')
   await tab.until('Boolean(document.querySelector(".program-cycle-fields input[type=date]"))')
   const date = await tab.evaluate('document.querySelector(".program-cycle-fields input[type=date]").value')
+  await click('Torna ai programmi')
+  await textVisible('Scartare le modifiche alla bozza?')
+  await click('Annulla')
+  assert.equal(await tab.evaluate('document.querySelector(".program-cycle-fields input[type=date]").value'), date)
   await input('#program-title', 'La mia copia modificata')
   await click('Salva modifiche')
   await tab.until('Boolean(document.querySelector(".program-publish:not(:disabled)"))')
@@ -257,6 +295,7 @@ try {
   await textVisible('Versione 1 · Pubblicata')
   assert.equal((await repoB.get(copy.version.id, signal())).version.status, 'published')
   assert.equal((await result(b.client.from('active_plans').select('workout_plan_id').single())).workout_plan_id, bPlan.planId)
+  assert.deepEqual(await repoA.get(source.id, signal()), unchangedSource)
   assert.deepEqual(await rpc(anon, 'read_workout_program_share', tokenArg(token)), shareBefore)
   check('Doppio salvataggio iniziale concorrente, modifica indipendente e data dall’editor')
 
@@ -279,9 +318,62 @@ try {
   assert.equal((await tab.evaluate('document.body.innerText')).includes(sharedTitle), false)
   check('Revoca dalla UI, anteprima e salvataggi bloccati, copia conservata')
   assert.deepEqual(tab.errors, [])
+
+  await rpc(a.client, 'revoke_workout_program_share', tokenArg(updateToken))
+  const updatedVersion = { p_version_id: updated.id, p_expected_revision: 1 }
+  const revoked = await rpc(a.client, 'create_workout_program_share', updatedVersion)
+  assert.notEqual(revoked, updateToken)
+  await rpc(a.client, 'revoke_workout_program_share', tokenArg(revoked))
+  assert.equal(await rpc(anon, 'read_workout_program_share', tokenArg(revoked)), null)
+  assert.equal((await b.client.rpc('save_workout_program_share', tokenArg(revoked))).error?.code, 'PT404')
+  assert.equal((await repoB.list(signal())).length, 3)
+  check('Revoca prima di qualsiasi salvataggio: nessuna copia creata')
+  if (testMfa) {
+    const mfaToken = await rpc(a.client, 'create_workout_program_share', updatedVersion)
+    const enrolled = await result(b.client.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Condivisione sintetica' }))
+    await result(b.client.auth.mfa.challengeAndVerify({ factorId: enrolled.id, code: totp(enrolled.totp.secret) }))
+    await result(b.client.auth.signInWithPassword({ email: b.session.user.email, password: b.password }))
+
+    // Solo in uno stack QA dedicato. Il valore viene ripristinato anche se il test fallisce.
+    const mfaState = spawnSync('docker', ['exec', `supabase_db_${localProjectId}`, 'psql', '-XAt', '-U', 'postgres',
+      '-c', 'select mfa_required from peppitness_private.security_settings'], { encoding: 'utf8', windowsHide: true })
+    assert.equal(mfaState.status, 0, mfaState.stderr)
+    const wasRequired = mfaState.stdout.trim()
+    assert.match(wasRequired, /^[tf]$/)
+    restoreMfa = () => fixtureSql(`update peppitness_private.security_settings set mfa_required = ${wasRequired === 't' ? 'true' : 'false'};`)
+    fixtureSql('update peppitness_private.security_settings set mfa_required = true;')
+    assert.equal((await b.client.rpc('save_workout_program_share', tokenArg(mfaToken))).error?.code, '42501')
+    assert.equal((await a.client.rpc('list_workout_program_shares', { p_plan_id: source.planId })).error?.code, '42501')
+    assert.equal((await a.client.rpc('revoke_workout_program_share', tokenArg(mfaToken))).error?.code, '42501')
+    assert.equal((await a.client.rpc('create_workout_program_share', updatedVersion)).error?.code, '42501')
+    assert.equal((await rpc(anon, 'read_workout_program_share', tokenArg(mfaToken))).guidance, updated.guidance)
+    await tab.evaluate('localStorage.clear()')
+    await go(`#/condivisa/${mfaToken}`)
+    await tab.send('Page.reload', { ignoreCache: true })
+    await textVisible('Accedi con il tuo account Peppitness')
+    await tab.click('.shared-program-status a.button')
+    await tab.until('Boolean(document.querySelector("#login-email"))')
+    await input('#login-email', b.session.user.email)
+    await input('#login-password', b.password)
+    await tab.click('.auth-form button[type=submit]')
+    await textVisible('Inserisci il codice')
+    await input('#mfa-code', totp(enrolled.totp.secret))
+    await click('Verifica')
+    await click('Salva tra le mie schede')
+    await textVisible('Scheda salvata tra i tuoi programmi.')
+    const ownerFactor = await result(a.client.auth.mfa.enroll({ factorType: 'totp', friendlyName: 'Mittente sintetico' }))
+    await result(a.client.auth.mfa.challengeAndVerify({ factorId: ownerFactor.id, code: totp(ownerFactor.totp.secret) }))
+    assert.equal(await rpc(a.client, 'create_workout_program_share', updatedVersion), mfaToken)
+    assert.ok((await rpc(a.client, 'list_workout_program_shares', { p_plan_id: source.planId })).some(link => link.token === mfaToken))
+    await rpc(a.client, 'revoke_workout_program_share', tokenArg(mfaToken))
+    assert.equal(await rpc(anon, 'read_workout_program_share', tokenArg(mfaToken)), null)
+    check('RPC negate ad AAL1, challenge TOTP interattivo e copia con AAL2')
+  }
 } finally {
   await tab?.close()
   await chrome?.stop()
   await server?.stop()
-  try { await cleanup() } finally { fixtureSql(`delete from public.shared_exercises where id = '${templateId}';`) }
+  try { restoreMfa?.() } finally {
+    try { await cleanup() } finally { fixtureSql(`delete from public.shared_exercises where id = '${templateId}';`) }
+  }
 }

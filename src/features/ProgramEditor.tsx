@@ -8,7 +8,7 @@ import { Icon } from '../components/Icon'
 import { SubpageHeader } from '../components/SubpageHeader'
 import { Modal } from '../components/Modal'
 import { loadLabels, searchExercises } from '../domain/exercises'
-import { withCatalogMuscleGroups, duplicateDay, moveItem, newDay, newPrescription, sameCycle } from '../domain/programs'
+import { withCatalogMuscleGroups, duplicateDay, moveItem, newDay, newPrescription } from '../domain/programs'
 import type { CatalogExercise } from '../domain/exercises'
 import type { PrescriptionDraft, ProgramDay, ProgramIndex } from '../domain/programs'
 import { fitsWizard, weeklySummary } from '../domain/weekly'
@@ -83,7 +83,8 @@ export function ProgramEditor({ store, state, catalog, today, received, onProgra
   const readonly = (state.base?.version.status === 'published' && !state.revising) || Boolean(state.base?.plan.archivedAt)
   const busy = savingCycle || ['saving', 'publishing', 'checking'].includes(state.phase)
   const cycle = state.revising ? null : state.cycleDraft
-  const cycleDirty = cycle && !sameCycle(cycle, state.base?.plan.cycle)
+  const cycleDirty = Boolean(cycle && store.cycleDirty)
+  const dirty = store.dirty || cycleDirty
   const blocked = readonly || busy || state.phase === 'uncertain' || (state.phase === 'conflict' && state.intent === 'publish')
   const save = async () => {
     if (state.revising) {
@@ -162,8 +163,8 @@ export function ProgramEditor({ store, state, catalog, today, received, onProgra
       {state.message && <p className="program-message" role={state.phase === 'ready' ? 'status' : 'alert'}>{state.message}</p>}
       {busy && <p role="status">{state.phase === 'saving' ? 'Salvataggio della bozza…' : state.phase === 'publishing' ? 'Pubblicazione…' : 'Verifica online…'}</p>}
       {state.phase === 'uncertain' && <button className="button secondary program-check" onClick={() => void store.check()}>Verifica online</button>}
-      {state.phase === 'ready' && <div className="program-actions">{readonly && !state.base?.plan.archivedAt && <button className="button primary program-fork" onClick={store.fork}>Crea nuova versione</button>}{readonly && state.base?.version.status === 'published' && !state.base.plan.archivedAt && state.base.plan.activeVersionId !== state.base.version.id && <button className="button secondary program-activate" onClick={() => setConfirm({ title: 'Ripristinare questa versione?', text: 'La Scheda userà di nuovo questa versione per le prossime sedute. Le altre versioni restano nella cronologia e le sedute già registrate non cambiano.', action: () => { void store.activate() } })}>Ripristina</button>}<button className="button secondary program-close" onClick={() => store.dirty ? setConfirm({ title: 'Scartare le modifiche alla bozza?', text: 'Le modifiche non salvate andranno perse. Le versioni già online rimangono disponibili.', action: store.close }) : store.close()}>Torna ai programmi</button></div>}
-      {store.dirty && <p className="small muted">Modifiche da salvare. La bozza locale resta in questa pagina; chiuderla o ricaricarla può perderla.</p>}
+      {state.phase === 'ready' && <div className="program-actions">{readonly && !state.base?.plan.archivedAt && <button className="button primary program-fork" onClick={store.fork}>Crea nuova versione</button>}{readonly && state.base?.version.status === 'published' && !state.base.plan.archivedAt && state.base.plan.activeVersionId !== state.base.version.id && <button className="button secondary program-activate" onClick={() => setConfirm({ title: 'Ripristinare questa versione?', text: 'La Scheda userà di nuovo questa versione per le prossime sedute. Le altre versioni restano nella cronologia e le sedute già registrate non cambiano.', action: () => { void store.activate() } })}>Ripristina</button>}<button className="button secondary program-close" disabled={busy} onClick={() => dirty ? setConfirm({ title: 'Scartare le modifiche alla bozza?', text: 'Le modifiche non salvate andranno perse. Le versioni già online rimangono disponibili.', action: store.close }) : store.close()}>Torna ai programmi</button></div>}
+      {dirty && <p className="small muted">Le modifiche restano in questa pagina fino al salvataggio.</p>}
     </section>
     {confirm && <Modal label={confirm.title} onClose={() => setConfirm(null)}><h2>{confirm.title}</h2><p>{confirm.text}</p><div className="program-actions"><button className="button secondary" onClick={() => setConfirm(null)}>Annulla</button><button className="button primary" onClick={() => { confirm.action(); setConfirm(null) }}>Conferma</button></div></Modal>}
   </>

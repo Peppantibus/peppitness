@@ -25,10 +25,10 @@ import { fitsMealWizard } from './domain/meal-plans'
 import { morningRoutineDefaultTitle } from './domain/morning-routine'
 import { sameCycle, withCatalogMuscleGroups } from './domain/programs'
 import { cycleInfo } from './domain/progress'
-import { fitsWizard } from './domain/weekly'
+import { fitsWizard, isWeekly } from './domain/weekly'
 import { filledUnchecked, findPreviousExercise } from './domain/workout'
 import { historyRoute } from './domain/workout-history'
-import { workoutSchedule } from './domain/workout-schedule'
+import { inWorkoutSchedule, workoutSchedule } from './domain/workout-schedule'
 import type { Meal, SetResult, WorkoutSession } from './domain/types'
 import type { ImportReceipt } from './import/contracts/index.ts'
 import { MealDetail } from './features/Diet'
@@ -138,6 +138,14 @@ export function App() {
   const menu = useDietToday({ configured, mealPlans: plans.state.mealPlans, mealPlanId: plans.state.selection?.mealPlanId, view, date,
     programDayType: dailyPrograms.combinedTrainingDates?.includes(date) ? 'training' : schedule.programDayType })
   const { activeSession } = schedule
+  const sessionWorkout = isSession && activeSession && activeSession.kind !== 'free'
+    ? [plans.state.workout, ...plans.state.plannedWorkouts].find(item => item
+      && item.plan.id === activeSession.planId && item.version.id === activeSession.versionId
+      && inWorkoutSchedule(item.plan, plans.state.selection?.workoutPlanId))
+    : undefined
+  const sessionDays = useMemo(() => sessionWorkout
+    ? workoutDaysFromProgram(withCatalogMuscleGroups(sessionWorkout.document, catalog.state.rows))
+    : [], [sessionWorkout, catalog.state.rows])
 
   const summarySession = summarySessionId ? view.sessions.find(session => session.id === summarySessionId && session.completedAt) : undefined
   const historySession = page.historySessionId ? view.sessions.find(session => session.id === page.historySessionId && session.completedAt) : undefined
@@ -187,8 +195,8 @@ export function App() {
     if (!receivedProgramId || !programsStore) return
     const confirmReturnToShare = () => {
       if (allowShareExit.current || !parseProgramShareHash(window.location.hash)) return
-      const { base, cycleDraft } = programsStore.getSnapshot()
-      if (base?.plan.id !== receivedProgramId || (!programsStore.pending && sameCycle(base.plan.cycle, cycleDraft))) return
+      const { base } = programsStore.getSnapshot()
+      if (base?.plan.id !== receivedProgramId || !programsStore.pending) return
       window.history.pushState(null, '', `#${route}`)
       setConfirmShareExit(true)
     }
@@ -346,8 +354,8 @@ export function App() {
     {isSession && (activeSession ? <SessionView key={activeSession.id} session={activeSession} sessions={view.sessions} onChange={updateResult(activeSession.id)} onNote={updateNote(activeSession.id)}
       onDifferentMachine={(id, checked) => diary.store.setDifferentMachine(activeSession.id, id, checked)} onTrial={checked => diary.store.setTrial(activeSession.id, checked)} syncSlot={syncIndicator}
       editing={{ store: diary.store, catalog, context: diary.state.workoutContext?.[activeSession.id] }}
-      exerciseActions={exercise => <WorkoutReplacement exercise={exercise} session={activeSession} sessions={view.sessions} days={schedule.baseDays} changes={view.changes ?? []} swaps={view.swaps ?? []} catalog={catalog} store={diary.store} today={today}
-        enabled={schedule.weekly && workout?.version.id === activeSession.versionId} announce={setAnnouncement}
+      exerciseActions={exercise => <WorkoutReplacement exercise={exercise} session={activeSession} sessions={view.sessions} days={sessionDays} changes={view.changes ?? []} swaps={view.swaps ?? []} catalog={catalog} store={diary.store} today={today}
+        enabled={isWeekly(sessionDays)} announce={setAnnouncement}
         onApplied={change => {
           const message = change.partner ? 'Esercizi scambiati' : 'Esercizio sostituito'
           setAnnouncement(message)

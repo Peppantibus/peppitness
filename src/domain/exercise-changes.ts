@@ -1,4 +1,4 @@
-import { scheduledDay } from './day-swaps.ts'
+import { inCycle, scheduledDay } from './day-swaps.ts'
 import type { DaySwap } from './day-swaps.ts'
 import { prescription, totalSets } from './diary.ts'
 import type { DiaryData, SnapshotExercise } from './diary.ts'
@@ -35,8 +35,8 @@ export function datedDay(day: WorkoutDay, date: string, versionId: string, chang
 export function futurePartners(args: { source: ExercisePrescription; selected: CatalogExercise; session: WorkoutSession; days: WorkoutDay[]; changes: ExerciseChange[]; sessions: WorkoutSession[]; swaps?: DaySwap[] }): ChangePartner[] {
   const { source, selected, session, days, changes, sessions } = args
   if (cardioReplacement(source, selected) || !isWeekly(days) || !session.versionId) return []
-  return weekDates(session.date).filter(date => date > session.date).flatMap(date => {
-    const base = scheduledDay(days, date, session.versionId!, args.swaps)
+  return weekDates(session.date).filter(date => date > session.date && inCycle(session.cycle, date)).flatMap(date => {
+    const base = scheduledDay(days, date, session.versionId!, args.swaps, session.cycle)
     if (!base) return []
     const day = datedDay(base, date, session.versionId!, changes)
     return day.exercises.flatMap(exercise => {

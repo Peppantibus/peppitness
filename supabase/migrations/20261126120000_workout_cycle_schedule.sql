@@ -59,6 +59,12 @@ begin
       and not exists (select 1 from public.workout_plans p where p.owner_id = actor and p.id = (p_change->>'planId')::uuid
         and p.schedule_enabled is true and source_date >= p.cycle_start and source_date < p.cycle_start + p.cycle_weeks * 7) then$new$);
   if patched = def then raise exception 'Workout change selection guard not found'; end if;
+  def := patched;
+  patched := replace(def, $old$partner_date <= source_date or partner_date >= source_date$old$,
+    $new$partner_date <= source_date
+      or (s.cycle_start is not null and (partner_date < s.cycle_start or partner_date >= s.cycle_start + s.cycle_weeks * 7))
+      or partner_date >= source_date$new$);
+  if patched = def then raise exception 'Workout change partner date guard not found'; end if;
   execute patched;
 end $$;
 
