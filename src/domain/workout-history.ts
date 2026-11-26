@@ -21,7 +21,7 @@ interface HistoryCycle {
 const planKey = (planId: string) => `${planId}.senza-ciclo`
 const newestSession = (a: WorkoutSession, b: WorkoutSession) => b.date.localeCompare(a.date) || b.startedAt.localeCompare(a.startedAt)
 
-export function workoutHistory(view: DiaryData, programs: ProgramRoot[], current: ProgramRoot | null, today: string) {
+export function workoutHistory(view: DiaryData, programs: ProgramRoot[], current: ProgramRoot | null, today: string, alsoCurrent: readonly ProgramRoot[] = []) {
   const names = new Map(programs.map(program => [program.id, program.name]))
   const followableCycles = new Set(programs.flatMap(program => program.cycle && program.activeVersionId && !program.archivedAt
     ? [cycleRecapKey(program.id, program.cycle)] : []))
@@ -59,6 +59,14 @@ export function workoutHistory(view: DiaryData, programs: ProgramRoot[], current
     cycles.set(selectedKey, { key: selectedKey, title: current.name, cycle: current.cycle ?? undefined, sessions: [],
       status: selectedStatus === 'finished' ? 'Da chiudere' : selectedStatus === 'upcoming' ? 'In partenza' : 'In corso' })
   }
+  const otherCurrentKeys = new Set<string>()
+  for (const program of alsoCurrent) {
+    if (!program.cycle || cycleInfo(program.cycle, today).status !== 'active') continue
+    const key = cycleRecapKey(program.id, program.cycle)
+    if (key === selectedKey || cycles.has(key)) continue
+    cycles.set(key, { key, title: program.name, cycle: program.cycle, sessions: [], status: 'In corso' })
+    otherCurrentKeys.add(key)
+  }
 
   const free: WorkoutSession[] = []
   for (const session of workouts) {
@@ -83,8 +91,9 @@ export function workoutHistory(view: DiaryData, programs: ProgramRoot[], current
   const activityDate = (entry: HistoryCycle) => entry.cycle ? cycleInfo(entry.cycle, today).end : entry.sessions[0]?.date ?? ''
   return {
     current: currentKey ? cycles.get(currentKey) : undefined,
+    alsoCurrent: [...otherCurrentKeys].map(key => cycles.get(key)!),
     expiredSelection: selectedKey && !currentKey ? cycles.get(selectedKey) : undefined,
-    past: [...cycles.values()].filter(entry => entry.key !== currentKey)
+    past: [...cycles.values()].filter(entry => entry.key !== currentKey && !otherCurrentKeys.has(entry.key))
       .sort((a, b) => activityDate(b).localeCompare(activityDate(a)) || a.title.localeCompare(b.title, 'it')),
     free,
   }

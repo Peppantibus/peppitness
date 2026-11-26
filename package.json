@@ -28,10 +28,12 @@
     "test:meal-energy:local": "node --experimental-strip-types scripts/meal-energy-api-local-check.mjs",
     "test:exercises:browser": "node scripts/exercises-browser-check.mjs",
     "test:programs:browser": "node scripts/programs-browser-check.mjs",
+    "test:program-share:local": "node --experimental-strip-types scripts/program-share-local-check.mjs",
     "test:diary:browser": "node scripts/diary-browser-check.mjs",
     "test:workout-changes:local": "node --experimental-strip-types scripts/workout-changes-local-check.mjs",
     "test:workout-changes:browser": "node --experimental-strip-types scripts/workout-changes-browser-check.mjs",
     "test:workout-history:local": "node --experimental-strip-types scripts/workout-history-local-check.mjs",
+    "test:workout-schedule:local": "node --experimental-strip-types scripts/workout-schedule-local-check.mjs",
     "test:free-workouts:local": "node --experimental-strip-types scripts/free-workouts-local-check.mjs",
     "test:free-workouts:browser": "node --experimental-strip-types scripts/free-workouts-browser-check.mjs",
     "test:day-swaps:local": "node --experimental-strip-types scripts/day-swaps-local-check.mjs",
@@ -71,13 +73,24 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.2",
-    "eslint": "10.12.0",
+    "eslint": "10.15.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.13.0",
     "supabase": "2.118.0",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.71.0",
+    "typescript-eslint": "8.74.0",
     "vite": "7.3.8",
     "vite-plugin-pwa": "1.3.0"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "14.0.6"
+    },
+    "ajv": {
+      "fast-uri": "3.1.9"
+    },
+    "@rollup/plugin-terser": {
+      "serialize-javascript": "7.1.4"
+    }
   }
 }

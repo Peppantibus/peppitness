@@ -8,13 +8,17 @@ import { Icon } from '../components/Icon'
 import { SubpageHeader } from '../components/SubpageHeader'
 import { Modal } from '../components/Modal'
 import { loadLabels, searchExercises } from '../domain/exercises'
-import { withCatalogMuscleGroups, duplicateDay, moveItem, newDay, newPrescription, sameCycle } from '../domain/programs'
+import { withCatalogMuscleGroups, duplicateDay, moveItem, newDay, newPrescription } from '../domain/programs'
 import type { CatalogExercise } from '../domain/exercises'
-import type { ProgramDocument, PrescriptionDraft, ProgramDay, ProgramIndex } from '../domain/programs'
+import type { PrescriptionDraft, ProgramDay, ProgramIndex } from '../domain/programs'
 import { fitsWizard, weeklySummary } from '../domain/weekly'
-import { cycleInfo } from '../domain/progress'
-import { formatDate, isLocalDate } from '../domain/dates'
+import { cycleInfo, mondayOf } from '../domain/progress'
+import { formatDate, isLocalDate, shiftDate } from '../domain/dates'
+import { cycleRecapHref, cycleRecapKey } from '../domain/cycle-recap'
+import { inWorkoutSchedule } from '../domain/workout-schedule'
 import { ProgramWizard } from './ProgramWizard'
+import { ProgramPreview } from './ProgramPreview'
+import { ProgramShareDialog } from './ProgramShareDialog'
 import type { WizardStep } from './ProgramWizard'
 import type { ExercisesState, ExercisesStore } from '../persistence/exercises-store'
 import type { ProgramsState, ProgramsStore } from '../persistence/programs-store'
@@ -45,11 +49,6 @@ function ExercisePicker({ catalog, onAdd, dayId }: { catalog: { store: Exercises
   </div>
 }
 
-export function ProgramPreview({ document }: { document: ProgramDocument }) {
-  return <div className="program-preview"><h3>{document.title}</h3><p className="catalog-note">{document.guidance || 'Nessuna istruzione generale'}</p>{document.days.map(day => <section key={day.id}><h4>{day.label} · {day.title}</h4>{day.note && <p className="catalog-note">{day.note}</p>}
-    <ol>{day.exercises.map(item => <li key={item.id}><strong>{item.exercise.name}</strong> <MuscleGroupBadge exercise={item.exercise} /><p className="small muted">{[item.exercise.variant, item.exercise.equipment, loadLabels[item.exercise.loadConvention], item.exercise.loadUnit, item.exercise.perSide ? 'Per lato' : ''].filter(Boolean).join(' · ')}</p><p>{isTimedCardio(item.exercise) ? `${Math.round(Number(item.durationSeconds) / 60 * 100) / 100} minuti` : <>{item.sets} serie{Number(item.optionalSets) > 0 ? ` + ${item.optionalSets} facoltative` : ''} · {item.exercise.measurementMode === 'reps' ? `${item.repsMin}–${item.repsMax} ripetizioni` : `${item.durationSeconds} secondi`} · Recupero {item.restSeconds} s</>}{item.rir !== '' ? ` · RIR ${item.rir}` : ''}{item.rpe !== '' ? ` · RPE ${item.rpe}` : ''}</p>{item.note && <p className="catalog-note">{item.note}</p>}</li>)}</ol>{!day.exercises.length && <p>Nessun esercizio</p>}</section>)}</div>
-}
-
 const fields = { sets: 'Serie', optionalSets: 'Facoltative', repsMin: 'Rip. min', repsMax: 'Rip. max', durationSeconds: 'Durata (s)', restSeconds: 'Recupero (s)', rir: 'RIR', rpe: 'RPE' }
 
 function RowActions({ name, first, last, onUp, onDown, onCopy, copyDisabled, onRemove, kind }: { name: string; first: boolean; last: boolean; onUp: () => void; onDown: () => void; onCopy: () => void; copyDisabled: boolean; onRemove: () => void; kind: 'day' | 'prescription' }) {
@@ -71,7 +70,10 @@ function PrescriptionFields({ item, onChange }: { item: PrescriptionDraft; onCha
   </>
 }
 
-export function ProgramEditor({ store, state, catalog }: { store: ProgramsStore; state: ProgramsState; catalog: { store: ExercisesStore | null; state: ExercisesState } }) {
+export function ProgramEditor({ store, state, catalog, today, received, onProgramChanged }: {
+  store: ProgramsStore; state: ProgramsState; catalog: { store: ExercisesStore | null; state: ExercisesState }; today: string; received: boolean
+  onProgramChanged?: (id: string) => Promise<void>
+}) {
   const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => void } | null>(null)
   const [savingCycle, setSavingCycle] = useState(false)
   const [cycleWarning, setCycleWarning] = useState(false)
@@ -81,16 +83,24 @@ export function ProgramEditor({ store, state, catalog }: { store: ProgramsStore;
   const readonly = (state.base?.version.status === 'published' && !state.revising) || Boolean(state.base?.plan.archivedAt)
   const busy = savingCycle || ['saving', 'publishing', 'checking'].includes(state.phase)
   const cycle = state.revising ? null : state.cycleDraft
-  const cycleDirty = cycle && !sameCycle(cycle, state.base?.plan.cycle)
+  const cycleDirty = Boolean(cycle && store.cycleDirty)
+  const dirty = store.dirty || cycleDirty
   const blocked = readonly || busy || state.phase === 'uncertain' || (state.phase === 'conflict' && state.intent === 'publish')
   const save = async () => {
-    if (state.revising) { await store.saveRevision(); return }
+    if (state.revising) {
+      const result = await store.saveRevision()
+      if (result && result !== 'unchanged') await onProgramChanged?.(document.planId)
+      return
+    }
     if (store.dirty || !state.base) await store.save()
     const current = store.getSnapshot()
     if (!cycleDirty || current.phase !== 'ready' || !current.base || store.dirty) return
     setSavingCycle(true)
-    setCycleWarning(!(await store.saveCycle()))
-    setSavingCycle(false)
+    try {
+      const saved = await store.saveCycle()
+      setCycleWarning(!saved)
+      if (saved && current.base.plan.activeVersionId) await onProgramChanged?.(document.planId)
+    } finally { setSavingCycle(false) }
   }
   const updateDay = (value: ProgramDay) => store.edit({ ...document, days: document.days.map(day => day.id === value.id ? value : day) })
   const remove = (title: string, action: () => void) => setConfirm({ title, text: 'La rimozione riguarda questa bozza. Le versioni pubblicate rimangono invariate.', action })
@@ -101,6 +111,7 @@ export function ProgramEditor({ store, state, catalog }: { store: ProgramsStore;
       {readonly ? <ProgramPreview document={document} /> : <form className="program-form" onSubmit={event => { event.preventDefault(); void save() }}>
         <fieldset disabled={blocked}>
           <label htmlFor="program-title">{state.revising || !state.base ? 'Nome del programma' : 'Titolo della versione'}<input id="program-title" maxLength={160} required value={document.title} onChange={event => store.edit({ ...document, title: event.target.value })} /></label>
+          {!cycle && !state.revising && <button type="button" className="button secondary" onClick={() => store.setCycleDraft({ start: mondayOf(today, true), weeks: 8 })}>Imposta durata e inizio</button>}
           {cycle && <div className="program-cycle-fields">
             <label>Data di inizio<input type="date" value={cycle.start} min="2000-01-01" max="2199-12-31" onChange={event => {
               const start = event.target.value
@@ -144,7 +155,7 @@ export function ProgramEditor({ store, state, catalog }: { store: ProgramsStore;
           <button className="button secondary program-add-day" type="button" disabled={document.days.length >= 50} onClick={() => store.edit({ ...document, days: [...document.days, newDay(document.days)] })}><Icon name="plus" size={16} />Aggiungi seduta</button>
           <p className="small muted">Le serie facoltative restano separate. Nessun esercizio o numero di serie viene aggiunto automaticamente.</p>
         </fieldset>
-        {state.phase === 'ready' && <div className="meal-editor-bar program-editor-bar" aria-label="Salvataggio del programma"><div className="program-actions meal-editor-bar-inner"><button className="button primary program-save" type="submit" disabled={busy || (!store.dirty && !cycleDirty && Boolean(state.base))}>{state.revising ? 'Salva programma' : 'Salva bozza'}{(store.dirty || cycleDirty) && <span className="program-dirty-dot" aria-hidden="true" />}</button>{!state.revising && <button className="button secondary program-publish" type="button" disabled={busy || store.dirty || Boolean(cycleDirty) || !state.base} title={store.dirty || cycleDirty ? 'Salva la bozza prima di pubblicare' : undefined} onClick={() => setConfirm({ title: 'Pubblicare questa versione?', text: 'La versione diventerà corrente per questo programma e non sarà più modificabile. Potrai crearne una nuova; le precedenti rimarranno disponibili.', action: () => { void store.publish() } })}>Pubblica versione</button>}</div></div>}
+        {state.phase === 'ready' && <div className="meal-editor-bar program-editor-bar" aria-label="Salvataggio del programma"><div className="program-actions meal-editor-bar-inner"><button className="button primary program-save" type="submit" disabled={busy || (!store.dirty && !cycleDirty && Boolean(state.base))}>{state.revising ? 'Salva programma' : received ? 'Salva modifiche' : 'Salva bozza'}{(store.dirty || cycleDirty) && <span className="program-dirty-dot" aria-hidden="true" />}</button>{!state.revising && <button className="button secondary program-publish" type="button" disabled={busy || store.dirty || Boolean(cycleDirty) || !state.base} title={store.dirty || cycleDirty ? 'Salva la bozza prima di pubblicare' : undefined} onClick={() => setConfirm({ title: 'Pubblicare questa versione?', text: 'La versione diventerà corrente per questo programma e non sarà più modificabile. Potrai crearne una nuova; le precedenti rimarranno disponibili.', action: () => { void store.publish() } })}>Pubblica versione</button>}</div></div>}
       </form>}
       {state.phase === 'conflict' && <section className="preferences-conflict program-conflict" aria-label="Confronto programma"><h3>Versione attualmente online</h3>{state.remote ? <><p>{state.remote.version.status === 'published' ? 'Pubblicata' : 'Bozza'} · Versione {state.remote.version.number}</p><ProgramPreview document={state.remote.document} /></> : <p>Questa versione non risulta online.</p>}
         <div className="program-actions">{state.revising ? <button className="button secondary" onClick={store.restartRevision}>Riparti dalla versione online</button> : <><button className="button secondary" onClick={store.useRemote}>{state.remote ? 'Usa la versione online' : 'Scarta la bozza locale'}</button>{store.canReplace && <button className="button primary" onClick={() => void store.save(true)}>Salva le mie modifiche</button>}{state.remote?.version.status === 'published' && !state.remote.plan.archivedAt && <button className="button secondary" onClick={store.fork}>Crea bozza dalle mie modifiche</button>}</>}</div>
@@ -152,8 +163,8 @@ export function ProgramEditor({ store, state, catalog }: { store: ProgramsStore;
       {state.message && <p className="program-message" role={state.phase === 'ready' ? 'status' : 'alert'}>{state.message}</p>}
       {busy && <p role="status">{state.phase === 'saving' ? 'Salvataggio della bozza…' : state.phase === 'publishing' ? 'Pubblicazione…' : 'Verifica online…'}</p>}
       {state.phase === 'uncertain' && <button className="button secondary program-check" onClick={() => void store.check()}>Verifica online</button>}
-      {state.phase === 'ready' && <div className="program-actions">{readonly && !state.base?.plan.archivedAt && <button className="button primary program-fork" onClick={store.fork}>Crea nuova versione</button>}{readonly && state.base?.version.status === 'published' && !state.base.plan.archivedAt && state.base.plan.activeVersionId !== state.base.version.id && <button className="button secondary program-activate" onClick={() => setConfirm({ title: 'Ripristinare questa versione?', text: 'La Scheda userà di nuovo questa versione per le prossime sedute. Le altre versioni restano nella cronologia e le sedute già registrate non cambiano.', action: () => { void store.activate() } })}>Ripristina</button>}<button className="button secondary program-close" onClick={() => store.dirty ? setConfirm({ title: 'Scartare le modifiche alla bozza?', text: 'Le modifiche non salvate andranno perse. Le versioni già online rimangono disponibili.', action: store.close }) : store.close()}>Torna ai programmi</button></div>}
-      {store.dirty && <p className="small muted">Modifiche da salvare. La bozza locale resta in questa pagina; chiuderla o ricaricarla può perderla.</p>}
+      {state.phase === 'ready' && <div className="program-actions">{readonly && !state.base?.plan.archivedAt && <button className="button primary program-fork" onClick={store.fork}>Crea nuova versione</button>}{readonly && state.base?.version.status === 'published' && !state.base.plan.archivedAt && state.base.plan.activeVersionId !== state.base.version.id && <button className="button secondary program-activate" onClick={() => setConfirm({ title: 'Ripristinare questa versione?', text: 'La Scheda userà di nuovo questa versione per le prossime sedute. Le altre versioni restano nella cronologia e le sedute già registrate non cambiano.', action: () => { void store.activate() } })}>Ripristina</button>}<button className="button secondary program-close" disabled={busy} onClick={() => dirty ? setConfirm({ title: 'Scartare le modifiche alla bozza?', text: 'Le modifiche non salvate andranno perse. Le versioni già online rimangono disponibili.', action: store.close }) : store.close()}>Torna ai programmi</button></div>}
+      {dirty && <p className="small muted">Le modifiche restano in questa pagina fino al salvataggio.</p>}
     </section>
     {confirm && <Modal label={confirm.title} onClose={() => setConfirm(null)}><h2>{confirm.title}</h2><p>{confirm.text}</p><div className="program-actions"><button className="button secondary" onClick={() => setConfirm(null)}>Annulla</button><button className="button primary" onClick={() => { confirm.action(); setConfirm(null) }}>Conferma</button></div></Modal>}
   </>
@@ -182,15 +193,25 @@ function WeekStrip({ days }: { days: { label: string; title: string }[] }) {
   return <ol className="week-strip-mini" aria-label="Settimana del programma">{weeklySummary(days).map(item => <li key={item.code} className={item.title ? 'is-training' : ''} title={`${item.name}: ${item.title ?? 'riposo'}`}><span>{item.code.slice(0, 1)}</span><small>{item.title ? item.title.split(' · ')[0] : 'Riposo'}</small></li>)}</ol>
 }
 
-export function Programs({ store, state, catalog, mode, setMode, step, setStep, followedPlanId, followedDays, onFollow, onDeleted, deletionBlocked, today }: {
+export function Programs({ store, state, catalog, mode, setMode, step, setStep, followedPlanId, preferredPlanId, followedDays, onFollow, onUnschedule, onDeleted, onProgramChanged, closedCycles, selecting, scheduleMessage, deletionBlocked, today, receivedProgramId }: {
   store: ProgramsStore | null; state: ProgramsState; catalog: { store: ExercisesStore | null; state: ExercisesState }
   mode: ProgramMode; setMode: (mode: ProgramMode) => void; step: WizardStep; setStep: (step: WizardStep) => void
   followedPlanId: string | null; followedDays: { label: string; title: string }[] | null; onFollow: (planId: string) => Promise<boolean>; onDeleted: () => Promise<void>; deletionBlocked: boolean; today: string
+  preferredPlanId?: string | null; closedCycles?: ReadonlySet<string>; selecting?: boolean; scheduleMessage?: string; onUnschedule?: (id: string) => Promise<void>
+  receivedProgramId?: string
+  onProgramChanged?: (id: string) => Promise<void>
 }) {
   const [opening, setOpening] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<{ id: string | null; name: string } | null>(null)
+  const [options, setOptions] = useState<ProgramIndex | null>(null)
+  const [sharing, setSharing] = useState<ProgramIndex | null>(null)
+  const deleteDisabled = deletionBlocked || state.phase === 'deleting'
+  const received = state.index.find(item => item.plan.id === receivedProgramId)
+  const programs = received ? [received, ...state.index.filter(item => item !== received)] : state.index
+  const currentCycle = state.index.find(item => item.plan.id === followedPlanId)?.plan.cycle
+  const currentCycleEnd = currentCycle && cycleInfo(currentCycle, today).status === 'active' ? cycleInfo(currentCycle, today).end : null
   if (store && state.document && showsWizard(state, mode, step)) {
-    return <ProgramWizard store={store} state={state} catalog={catalog} step={step} setStep={setStep} followedPlanId={followedPlanId} onFollow={onFollow} today={today}
+    return <ProgramWizard store={store} state={state} catalog={catalog} step={step} setStep={setStep} followedPlanId={followedPlanId} preferredPlanId={preferredPlanId} onFollow={onFollow} onProgramChanged={onProgramChanged} today={today}
       onAdvanced={() => setMode('advanced')} onExit={() => setMode('wizard')} />
   }
   const startWizard = () => { if (!store) return; setMode('wizard'); setStep('name'); store.create() }
@@ -212,37 +233,75 @@ export function Programs({ store, state, catalog, mode, setMode, step, setStep, 
     {!store ? <section className="panel empty-state"><h2>Accedi per gestire i programmi</h2></section>
       : ['idle', 'loading'].includes(state.phase) ? <section className="panel empty-state" role="status">Caricamento dei programmi…</section>
         : state.phase === 'error' ? <section className="panel empty-state"><p role="alert">{state.message}</p><div className="program-actions"><button className="button primary" onClick={() => void store.retry()}>Riprova</button>{state.requestedId && <button className="button secondary" onClick={() => void store.load()}>Torna all’elenco</button>}</div></section>
-          : state.document ? <ProgramEditor store={store} state={state} catalog={catalog} />
+          : state.document ? <ProgramEditor store={store} state={state} catalog={catalog} today={today} onProgramChanged={onProgramChanged} received={state.document.planId === receivedProgramId} />
             : <>
               <button className="button primary lg program-wizard-new full-width-mobile" onClick={startWizard}><Icon name="plus" size={20} />Nuovo programma</button>
               <a className="button secondary full-width-mobile program-import" href="#/scheda/importa"><Icon name="plus" size={20} />Importa da un file Word</a>
               <p className="small muted program-import-hint">Hai già compilato il modello Word? Caricalo qui e il programma viene creato per te.</p>
-              {state.index.length > 0 && <div className="program-list-tools"><button className="text-button delete-link" disabled={deletionBlocked || state.phase === 'deleting'} onClick={() => setConfirmDelete({ id: null, name: 'tutti i programmi' })}>Elimina tutto</button></div>}
+              {state.index.length > 0 && <div className="program-list-tools"><button className="text-button delete-link" disabled={deleteDisabled} onClick={() => setConfirmDelete({ id: null, name: 'tutti i programmi' })}>Elimina tutto</button></div>}
               {deletionBlocked && <p className="small muted">Completa la sincronizzazione del diario prima di eliminare i programmi.</p>}
               {state.message && <p role="status">{state.message}</p>}
+              {scheduleMessage && <p role="status">{scheduleMessage}</p>}
               {!state.index.length ? <section className="panel empty-state"><span className="empty-icon"><Icon name="calendar" size={32} /></span><h2>Nessun programma salvato</h2><p>Imposta una settimana tipo e per quante settimane seguirla: si ripete da sola.</p><button className="button primary" onClick={startWizard}>Crea il tuo programma<Icon name="arrow" size={20} /></button><p className="small"><a className="text-link" href="#/scheda/importa">Oppure importalo dal modello Word</a></p></section>
-                : <div className="program-list">{state.index.map(item => {
+                : <div className="program-list">{programs.map(item => {
                   const current = item.versions.find(version => version.id === item.plan.activeVersionId)
-                  const followed = followedPlanId === item.plan.id
+                  const cycle = item.plan.cycle
+                  const info = cycle ? cycleInfo(cycle, today) : null
+                  const key = cycle && cycleRecapKey(item.plan.id, cycle)
+                  const completed = Boolean(key && closedCycles?.has(key))
+                  const ended = info?.status === 'finished' || completed
+                  const enrolled = inWorkoutSchedule(item.plan, preferredPlanId ?? followedPlanId)
+                  const followed = !ended && enrolled && (info?.status !== 'upcoming')
+                  const upcoming = !ended && enrolled && info?.status === 'upcoming'
                   const updated = latest(item.plan.updatedAt, current?.updatedAt)
-                  return <section className={`panel program-card ${followed ? 'is-followed' : ''}`} key={item.plan.id}>
-                    <div className="program-card-head"><h2>{item.plan.name}</h2>{followed && <span className="badge-followed"><Icon name="check" size={16} />Seguito</span>}</div>
+                  return <section className={`panel program-card${followed ? ' is-followed' : ''}${item === received ? ' is-received' : ''}`} key={item.plan.id}>
+                    <div className="program-card-head">
+                      <div className="program-card-title">
+                        <h2>{item.plan.name}</h2>
+                        {followed && <span className="badge-followed"><Icon name="check" size={16} />Seguito</span>}
+                        {upcoming && <span className="badge-followed"><Icon name="calendar" size={16} />In programma</span>}
+                      </div>
+                      <button type="button" className="icon-button program-options" aria-label={`Opzioni per ${item.plan.name}`} aria-haspopup="dialog" onClick={() => setOptions(item)}>
+                        <Icon name="more" size={24} />
+                      </button>
+                    </div>
+                    {item === received && <p className="small" role="status">Scheda salvata tra i tuoi programmi.</p>}
                     <p className="small muted">{[
                       item.plan.archivedAt ? 'Archiviato' : '',
-                      current ? (updated ? `Aggiornato il ${new Date(updated).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}` : '') : 'Non ancora pubblicato',
+                      current ? (updated ? `Aggiornato il ${new Date(updated).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}` : '') : item === received ? '' : 'Non ancora pubblicato',
                       item.plan.cycle ? cycleText(item.plan.cycle, today) : '',
-                      item.versions[0]?.status === 'draft' ? 'bozza da completare' : '',
+                      item.versions[0]?.status === 'draft' ? (item === received ? 'Bozza' : 'bozza da completare') : '',
                     ].filter(Boolean).map((part, index) => index === 0 ? capitalize(part) : part).join(' · ')}</p>
-                    {followed && followedDays && <WeekStrip days={followedDays} />}
-                    <div className="program-actions">
-                      {!item.plan.archivedAt && item.versions.length > 0 && <button className="button primary program-edit" disabled={opening} onClick={() => void edit(item)}>{item.versions[0]?.status === 'draft' ? 'Continua' : 'Modifica'}</button>}
-                      {!followed && current && !item.plan.archivedAt && <button className="button secondary program-follow" onClick={() => void onFollow(item.plan.id)}>Segui</button>}
-                      <button className="button secondary danger" disabled={deletionBlocked || state.phase === 'deleting'} onClick={() => setConfirmDelete({ id: item.plan.id, name: item.plan.name })}>Elimina</button>
-                    </div>
+                    {followed && item.plan.id === followedPlanId && followedDays && <WeekStrip days={followedDays} />}
+                    {!enrolled && info?.start === currentCycleEnd && currentCycleEnd && <p className="small muted">Il ciclo in corso include il {formatDate(currentCycleEnd)}. Per partire dopo, imposta l’inizio al {formatDate(shiftDate(currentCycleEnd, 1))}.</p>}
+                    {!item.plan.archivedAt && item.versions.length > 0 && <div className="program-actions">
+                      <button className="button primary program-edit" disabled={opening} onClick={() => void edit(item)}>{item === received ? 'Modifica copia' : item.versions[0]?.status === 'draft' ? 'Continua' : 'Modifica'}</button>
+                      {!enrolled && !ended && current && <button className="button secondary program-follow" disabled={selecting} onClick={() => void onFollow(item.plan.id)}>{info?.status === 'upcoming' ? `Programma dal ${formatDate(info.start)}` : 'Segui'}</button>}
+                      {completed && key ? <a className="button secondary" href={cycleRecapHref(key)}>Riepilogo ciclo</a>
+                        : ended && enrolled && <a className="button secondary" href={`#/scheda/fine-ciclo/${item.plan.id}`}>Chiudi ciclo</a>}
+                    </div>}
                     <details className="program-versions"><summary>Cronologia modifiche ({item.versions.length})</summary>{item.versions.map(version => <button className="program-version" key={version.id} onClick={() => { setMode('advanced'); void store.open(version.id) }}><span><strong>{version.updatedAt ? when(version.updatedAt) : `Versione ${version.number}`}</strong><small>{version.title} · {version.status === 'draft' ? 'Bozza' : item.plan.activeVersionId === version.id ? 'In uso' : 'Precedente'}</small></span><Icon name="chevron" size={20} /></button>)}</details>
                   </section>
                 })}</div>}
             </>}
+    {options && <Modal label={`Opzioni per ${options.plan.name}`} variant="sheet" onClose={() => setOptions(null)}>
+      <div className="section-menu">
+        <h2>{options.plan.name}</h2>
+        {options.versions.length > 0 && <button type="button" className="section-menu-action" onClick={() => { setOptions(null); setSharing(options) }}>
+          <Icon name="link" size={20} /><strong>Condividi scheda</strong><Icon name="chevron" size={20} />
+        </button>}
+        {onUnschedule && options.plan.cycle && cycleInfo(options.plan.cycle, today).status !== 'finished'
+          && inWorkoutSchedule(options.plan, preferredPlanId ?? followedPlanId)
+          && <button type="button" className="section-menu-action" disabled={selecting} onClick={() => { setOptions(null); void onUnschedule(options.plan.id) }}>
+            <Icon name="calendar" size={20} /><strong>Rimuovi dalla pianificazione</strong><Icon name="chevron" size={20} />
+          </button>}
+        <button type="button" className="section-menu-action program-option-delete" disabled={deleteDisabled}
+          onClick={() => { setOptions(null); setConfirmDelete({ id: options.plan.id, name: options.plan.name }) }}>
+          <Icon name="trash" size={20} /><strong>Elimina programma</strong><Icon name="chevron" size={20} />
+        </button>
+      </div>
+    </Modal>}
+    {sharing && <ProgramShareDialog planId={sharing.plan.id} versions={sharing.versions} preferredId={sharing.plan.activeVersionId ?? undefined} onClose={() => setSharing(null)} />}
     {confirmDelete && <Modal label="Conferma eliminazione programmi" onClose={() => setConfirmDelete(null)}><h2>Eliminare {confirmDelete.name}?</h2><p>{confirmDelete.id ? 'Il programma e tutte le sue versioni verranno eliminati.' : 'Tutti i programmi e le loro versioni verranno eliminati.'} Le sedute già registrate restano nello storico. L’azione non si può annullare.</p><div className="program-actions"><button className="button secondary" onClick={() => setConfirmDelete(null)}>Annulla</button><button className="button danger" onClick={() => { const id = confirmDelete.id; setConfirmDelete(null); void store?.deletePlans(id).then(ok => { if (ok) void onDeleted() }) }}>Elimina {confirmDelete.id ? 'programma' : 'tutto'}</button></div></Modal>}
   </>
 }

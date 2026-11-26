@@ -95,10 +95,11 @@ function WeekPills({ step, days, onJump }: { step: number; days: ProgramDay[]; o
   })}</nav>
 }
 
-export function ProgramWizard({ store, state, catalog, step, setStep, onAdvanced, onExit, followedPlanId, onFollow, today }: {
+export function ProgramWizard({ store, state, catalog, step, setStep, onAdvanced, onExit, followedPlanId, preferredPlanId, onFollow, onProgramChanged, today }: {
   store: ProgramsStore; state: ProgramsState; catalog: { store: ExercisesStore | null; state: ExercisesState }
   step: WizardStep; setStep: (step: WizardStep) => void; onAdvanced: () => void; onExit: () => void
   followedPlanId: string | null; onFollow: (planId: string) => Promise<boolean>; today: string
+  preferredPlanId?: string | null; onProgramChanged?: (id: string) => Promise<void>
 }) {
   const document = state.document ? withCatalogMuscleGroups(state.document, catalog.state.rows) : null
   const [sheet, setSheet] = useState(false)
@@ -177,16 +178,17 @@ export function ProgramWizard({ store, state, catalog, step, setStep, onAdvanced
   // ------------------------------------------------------------------ fine
   if (step === 'done') {
     const planId = document.planId
-    const followed = followedNow || followedPlanId === planId
+    const followed = followedNow || state.base?.plan.scheduleEnabled === true || (state.base?.plan.scheduleEnabled !== false && (preferredPlanId ?? followedPlanId) === planId)
+    const upcoming = state.cycleDraft && cycleInfo(state.cycleDraft, today).status === 'upcoming' ? state.cycleDraft.start : null
     return shell(<div className="wizard-done">
       <span className="wizard-done-icon" aria-hidden="true"><Icon name="check" size={32} /></span>
       <h1 id="wizard-heading" ref={heading} tabIndex={-1}>{editing ? 'Programma aggiornato' : 'Programma salvato'}</h1>
       {editing && state.message && <p className="wz-revise-note" role="status">{state.message}</p>}
-      <p>{followed ? 'È il programma che segui: lo trovi nella Scheda, giorno per giorno.' : 'Puoi usarlo nella Scheda quando vuoi.'}{state.cycleDraft && ` La settimana si ripete per ${state.cycleDraft.weeks} settimane, dal ${formatDate(state.cycleDraft.start, { day: 'numeric', month: 'long' })}.`}</p>
+      <p>{followed ? upcoming ? `Lo troverai in Scheda dal ${formatDate(upcoming)}.` : 'Lo trovi in Scheda, giorno per giorno.' : 'Puoi aggiungerlo alla pianificazione.'}{state.cycleDraft && ` La settimana si ripete per ${state.cycleDraft.weeks} settimane, dal ${formatDate(state.cycleDraft.start, { day: 'numeric', month: 'long' })}.`}</p>
       {cycleWarning && <p className="wz-message" role="alert">Programma salvato, ma durata e inizio non sono stati confermati. Riaprilo con «Modifica» per riprovare.</p>}
       <ul className="wz-summary">{weeklySummary(document.days).map(item => <li key={item.code} className={item.title ? '' : 'is-rest'}><strong>{item.name}</strong><span>{item.title ?? 'Riposo'}</span></li>)}</ul>
     </div>, <>
-      {!followed && <button type="button" className="button secondary" disabled={busy} onClick={() => { void onFollow(planId).then(ok => { if (ok) setFollowedNow(true) }) }}>Segui questo programma</button>}
+      {!followed && <button type="button" className="button secondary" disabled={busy} onClick={() => { void onFollow(planId).then(ok => { if (ok) setFollowedNow(true) }) }}>{upcoming ? `Programma dal ${formatDate(upcoming)}` : 'Segui questo programma'}</button>}
       <a className="button primary wizard-next" href="#/scheda" onClick={() => store.close()}>Vai alla Scheda<Icon name="arrow" size={20} /></a>
     </>)
   }
@@ -236,7 +238,7 @@ export function ProgramWizard({ store, state, catalog, step, setStep, onAdvanced
         if (outcome === 'unchanged') { store.close('Nessuna modifica da salvare.'); onExit(); return }
         if (!outcome) return
         const planId = store.getSnapshot().base!.plan.id
-        if (followedPlanId === planId) setFollowedNow(await onFollow(planId))
+        await onProgramChanged?.(planId)
         setStep('done')
         return
       }

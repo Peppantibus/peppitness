@@ -1,11 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DietToday } from './app/DietToday'
+import { parseProgramShareHash } from './app/program-share-route'
 import { navigate, useRoute } from './app/route'
 import { useDietToday } from './app/use-diet-today'
 import { useEditors } from './app/use-editors'
 import { StaleSessionPrompt } from './app/StaleSession'
 import { useWorkoutToday } from './app/use-workout-today'
-import { WorkoutToday } from './app/WorkoutToday'
+import { CloseWorkoutCycle, DailyProgram, WorkoutToday } from './app/WorkoutToday'
 import { DateContext, DatePicker } from './components/DatePicker'
 import { Icon } from './components/Icon'
 import { Layout } from './components/Layout'
@@ -13,19 +14,21 @@ import { Modal } from './components/Modal'
 import { PwaUpdate } from './components/PwaUpdate'
 import { RestTimer } from './components/RestTimer'
 import { SectionMenu } from './components/SectionMenu'
+import { SubpageHeader } from './components/SubpageHeader'
 import { SyncIndicator, SyncStatus } from './components/SyncStatus'
 import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
 import { formatDate, localDate } from './domain/dates'
-import { mealLogKey } from './domain/diary'
+import { mealLogKey, workoutDaysFromProgram } from './domain/diary'
 import { cycleRecapKey } from './domain/cycle-recap'
 import { fitsMealWizard } from './domain/meal-plans'
 import { morningRoutineDefaultTitle } from './domain/morning-routine'
-import { sameCycle } from './domain/programs'
+import { sameCycle, withCatalogMuscleGroups } from './domain/programs'
 import { cycleInfo } from './domain/progress'
-import { fitsWizard } from './domain/weekly'
+import { fitsWizard, isWeekly } from './domain/weekly'
 import { filledUnchecked, findPreviousExercise } from './domain/workout'
 import { historyRoute } from './domain/workout-history'
+import { inWorkoutSchedule, workoutSchedule } from './domain/workout-schedule'
 import type { Meal, SetResult, WorkoutSession } from './domain/types'
 import type { ImportReceipt } from './import/contracts/index.ts'
 import { MealDetail } from './features/Diet'
@@ -50,6 +53,7 @@ import { useSettings } from './persistence/use-settings'
 import { useMorningRoutine } from './persistence/use-morning-routine'
 
 const Programs = lazy(() => import('./features/ProgramEditor').then(module => ({ default: module.Programs })))
+const ProgramShareDialog = lazy(() => import('./features/ProgramShareDialog').then(module => ({ default: module.ProgramShareDialog })))
 const MorningRoutinePage = lazy(() => import('./features/MorningRoutinePage').then(module => ({ default: module.MorningRoutinePage })))
 const ExerciseCatalog = lazy(() => import('./features/ExerciseCatalog').then(module => ({ default: module.ExerciseCatalog })))
 const MealPlans = lazy(() => import('./features/MealPlans').then(module => ({ default: module.MealPlans })))
@@ -89,11 +93,26 @@ export function App() {
   const configured = Boolean(plans.store)
   const view = diary.state.view
   const timeZone = settings.state.saved?.timeZone ?? 'Europe/Rome'
-  const today = localDate(new Date(), timeZone)
+  const [clock, setClock] = useState(() => new Date().getTime())
+  const today = localDate(new Date(clock), timeZone)
+  useEffect(() => {
+    const update = () => setClock(previous => {
+      const now = new Date().getTime()
+      return localDate(new Date(previous), timeZone) === localDate(new Date(now), timeZone) ? previous : now
+    })
+    const timer = window.setInterval(update, 30_000)
+    window.addEventListener('focus', update)
+    document.addEventListener('visibilitychange', update)
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', update); document.removeEventListener('visibilitychange', update) }
+  }, [timeZone])
   const [selectedDate, selectDate] = useState<string | null>(null)
   const date = selectedDate ?? today
   const setDate = (value: string) => selectDate(value === today ? null : value)
-  const workout = plans.state.workout
+  const closedCycles = useMemo(() => new Set(Object.keys(view.cycleRecaps ?? {})), [view.cycleRecaps])
+  const dailyPrograms = useMemo(() => workoutSchedule(plans.state.workout, plans.state.plannedWorkouts, today, date,
+    plans.state.dailyWorkoutChoice, closedCycles, view.swaps), [plans.state.workout, plans.state.plannedWorkouts, today, date, plans.state.dailyWorkoutChoice, closedCycles, view.swaps])
+  const workout = dailyPrograms.workout
+  const closingWorkout = page.closingPlanId ? [plans.state.workout, ...plans.state.plannedWorkouts].find(item => item && item.plan.id === page.closingPlanId && !item.plan.archivedAt) : undefined
   const recapKey = page.archivedCycleKey ?? (workout?.plan.cycle && cycleRecapKey(workout.plan.id, workout.plan.cycle))
   const savedRecap = recapKey ? view.cycleRecaps?.[recapKey] : undefined
   const editors = useEditors({ route, programs, plans, workout, today })
@@ -103,27 +122,39 @@ export function App() {
   const toastId = useRef(0)
   const [discardingSessionId, setDiscardingSessionId] = useState<string | null>(null)
   const [summarySessionId, setSummarySessionId] = useState<string | null>(null)
+  const [shareWorkout, setShareWorkout] = useState<typeof workout>(null)
+  const [confirmShareExit, setConfirmShareExit] = useState(false)
+  const allowShareExit = useRef(false)
 
   // Gruppi muscolari letti online conservati nella copia offline della scheda.
   useEffect(() => {
     if (catalog.state.phase === 'ready') plans.store?.applyCatalogMuscleGroups(catalog.state.rows)
-  }, [catalog.state.phase, catalog.state.rows, plans.store, plans.state.workout, plans.state.cached])
+  }, [catalog.state.phase, catalog.state.rows, plans.store, plans.state.workout, plans.state.plannedWorkouts, plans.state.cached])
 
-  const schedule = useWorkoutToday({ configured, workout, programs: plans.state.programs, catalogRows: catalog.state.rows, sessions: view.sessions, date, today, changes: view.changes, swaps: view.swaps })
+  const schedule = useWorkoutToday({ configured, workout, programs: plans.state.programs, catalogRows: catalog.state.rows, sessions: view.sessions, date, today, changes: view.changes, swaps: view.swaps, closedCycles })
   useEffect(() => {
     if (configured && isHistory && section === 'scheda') void diary.store.refresh()
   }, [configured, diary.store, isHistory, section, workout?.plan.id])
-  const menu = useDietToday({ configured, mealPlans: plans.state.mealPlans, mealPlanId: plans.state.selection?.mealPlanId, view, date, programDayType: schedule.programDayType })
+  const menu = useDietToday({ configured, mealPlans: plans.state.mealPlans, mealPlanId: plans.state.selection?.mealPlanId, view, date,
+    programDayType: dailyPrograms.combinedTrainingDates?.includes(date) ? 'training' : schedule.programDayType })
   const { activeSession } = schedule
+  const sessionWorkout = isSession && activeSession && activeSession.kind !== 'free'
+    ? [plans.state.workout, ...plans.state.plannedWorkouts].find(item => item
+      && item.plan.id === activeSession.planId && item.version.id === activeSession.versionId
+      && inWorkoutSchedule(item.plan, plans.state.selection?.workoutPlanId))
+    : undefined
+  const sessionDays = useMemo(() => sessionWorkout
+    ? workoutDaysFromProgram(withCatalogMuscleGroups(sessionWorkout.document, catalog.state.rows))
+    : [], [sessionWorkout, catalog.state.rows])
 
   const summarySession = summarySessionId ? view.sessions.find(session => session.id === summarySessionId && session.completedAt) : undefined
   const historySession = page.historySessionId ? view.sessions.find(session => session.id === page.historySessionId && session.completedAt) : undefined
   const meal = page.mealId ? menu.meals.find(item => item.id === page.mealId) ?? view.mealLogs[mealLogKey(date, page.mealId)]?.snapshot : undefined
   const exercise = page.exerciseId ? schedule.workoutDays.flatMap(item => item.exercises).find(item => item.id === page.exerciseId) : undefined
-  const validRoute = route === '/dieta' || route === '/scheda' || isHistory || isSettings || isSession || isCatalog || isPrograms || isMealPlans || isProgress || isCycleReport || isImport || isMorning || Boolean(meal || exercise || historySession)
+  const validRoute = route === '/dieta' || route === '/scheda' || isHistory || isSettings || isSession || isCatalog || isPrograms || isMealPlans || isProgress || isCycleReport || isImport || isMorning || Boolean(meal || exercise || historySession || page.closingPlanId)
   const inDetail = Boolean(meal || exercise)
   // Pagine secondarie: intestazione propria (← e titolo); su mobile la barra superiore si nasconde.
-  const subpage = isHistory || isProgress || isCycleReport || isSettings || isCatalog || isPrograms || isMealPlans || isImport || isMorning
+  const subpage = isHistory || isProgress || isCycleReport || isSettings || isCatalog || isPrograms || isMealPlans || isImport || isMorning || Boolean(page.closingPlanId)
   const showDaily = validRoute && !subpage && !isSession && !historySession
   const programDocument = programs.state.document, mealDraft = plans.state.editor.draft
   const programWizard = isPrograms && !page.isProgramStarter && Boolean(programDocument) && editors.programMode === 'wizard'
@@ -144,7 +175,7 @@ export function App() {
     return () => { window.removeEventListener('online', updateNetwork); window.removeEventListener('offline', updateNetwork) }
   }, [])
 
-  const pageTitle = isMorning ? (isMorningEditor ? 'Modifica routine' : morningRoutineDefaultTitle) : isImport ? (importKind === 'diet' ? 'Importa un piano alimentare' : 'Importa una scheda')
+  const pageTitle = page.closingPlanId ? 'Fine ciclo' : isMorning ? (isMorningEditor ? 'Modifica routine' : morningRoutineDefaultTitle) : isImport ? (importKind === 'diet' ? 'Importa un piano alimentare' : 'Importa una scheda')
     : pageTitles.find(([key]) => page[key])?.[1] ?? (section === 'dieta' ? 'Dieta' : 'Scheda')
   useEffect(() => {
     document.title = `${pageTitle} · peppitness`
@@ -159,28 +190,63 @@ export function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
   }, [pendingEditors, volatile, morning.state.storage, importReview.busy, importReview.unsaved])
 
+  useEffect(() => {
+    const receivedProgramId = page.receivedProgramId
+    if (!receivedProgramId || !programsStore) return
+    const confirmReturnToShare = () => {
+      if (allowShareExit.current || !parseProgramShareHash(window.location.hash)) return
+      const { base } = programsStore.getSnapshot()
+      if (base?.plan.id !== receivedProgramId || !programsStore.pending) return
+      window.history.pushState(null, '', `#${route}`)
+      setConfirmShareExit(true)
+    }
+    // Intercetta il ritorno al link prima che la pagina pubblica smonti l’editor.
+    window.addEventListener('popstate', confirmReturnToShare, true)
+    window.addEventListener('hashchange', confirmReturnToShare, true)
+    return () => {
+      window.removeEventListener('popstate', confirmReturnToShare, true)
+      window.removeEventListener('hashchange', confirmReturnToShare, true)
+    }
+  }, [page.receivedProgramId, programsStore, route])
+
+  const refreshProgram = async (planId: string) => {
+    if (!plans.store) return null
+    const previous = plans.store.getSnapshot()
+    const before = [previous.workout, ...previous.plannedWorkouts].find(item => item?.plan.id === planId)?.plan
+    await plans.store.load()
+    const refreshed = plans.store.getSnapshot()
+    const plan = refreshed.programs.find(item => item.plan.id === planId)?.plan
+    if (before && plan && !refreshed.cached && !sameCycle(before.cycle, plan.cycle)) await diary.store.refresh()
+    return refreshed
+  }
   const followProgram = async (planId: string) => {
     if (!plans.store) return false
-    const before = plans.store.getSnapshot().workout?.plan
-    // Stesso programma: si rilegge per usare la nuova versione appena pubblicata.
-    await plans.store.load()
-    if (plans.store.getSnapshot().phase !== 'ready') return false
-    if (plans.store.getSnapshot().selection?.workoutPlanId !== planId) await plans.store.choose({ workoutPlanId: planId })
+    const refreshed = await refreshProgram(planId)
+    if (!refreshed) return false
+    const plan = refreshed.programs.find(item => item.plan.id === planId)?.plan
+    if (refreshed.phase !== 'ready' || refreshed.cached || !plan?.activeVersionId || plan.archivedAt) return false
+    if (plan.cycle && (cycleInfo(plan.cycle, today).status === 'finished' || closedCycles.has(cycleRecapKey(plan.id, plan.cycle)))) return false
+    const preferred = refreshed.selection?.workoutPlanId
+    if (plan.cycle && (plan.scheduleEnabled === false || (preferred && preferred !== planId))) {
+      const scheduled = plan.scheduleEnabled === true || await plans.store.scheduleWorkout(planId, true)
+      if (scheduled) await programsStore?.load()
+      return scheduled
+    }
+    if (preferred !== planId) await plans.store.choose({ workoutPlanId: planId })
     const current = plans.store.getSnapshot()
-    const followed = current.selection?.workoutPlanId === planId && current.workout?.plan.id === planId
-    if (followed && before?.id === planId && !sameCycle(before.cycle, current.workout?.plan.cycle)) await diary.store.refresh()
-    return followed
+    return current.selection?.workoutPlanId === planId && current.workout?.plan.id === planId
   }
   const updateResult = (session: string) => (exerciseId: string, index: number, result: SetResult) => diary.store.updateSet(session, exerciseId, index, result)
   const updateNote = (session: string) => (note: string) => diary.store.setSessionNote(session, note)
   // Seduta rimasta aperta: stessa chiusura di «Termina», con le serie compilate segnate solo su richiesta.
   const finishSession = (session: WorkoutSession, markFilled: boolean) => {
     if (markFilled) filledUnchecked(session).forEach(item => diary.store.updateSet(session.id, item.exerciseId, item.index, { ...item.result, completed: true }))
-    const cycle = workout?.plan.cycle
+    const sessionWorkout = dailyPrograms.active.find(item => item.plan.id === session.planId) ?? workout
+    const cycle = sessionWorkout?.plan.cycle
     const matchesCycle = session.cycle
       ? Boolean(cycle && session.cycle.start === cycle.start && session.cycle.weeks === cycle.weeks)
       : !cycle || (!session.cycleRecorded && cycleInfo(cycle, session.date).status === 'active')
-    const current = session.planId === (workout?.plan.id ?? 'local') && matchesCycle
+    const current = session.planId === (sessionWorkout?.plan.id ?? 'local') && matchesCycle
       && (!cycle || cycleInfo(cycle, today).status !== 'finished')
     diary.store.completeSession(session.id)
     navigate(historyRoute(session.kind === 'free' ? 'liberi' : current ? 'attuale' : 'passati'))
@@ -190,6 +256,7 @@ export function App() {
   const start = () => {
     if (activeSession) { navigate('/scheda/seduta'); return }
     if (schedule.cycleFinished || schedule.cycleUpcoming || savedRecap) return
+    if (workout?.plan.cycle && cycleInfo(workout.plan.cycle, date).status !== 'active') return
     const day = schedule.day
     if (!day || (configured && (!workout || diary.state.phase !== 'ready'))) return
     if (diary.store.startSession({ date, day, planId: workout?.plan.id ?? 'local', versionId: workout?.version.id ?? 'local', timeZone, cycle: workout?.plan.cycle, expectedSchedule: schedule.expectedSchedule })) navigate('/scheda/seduta')
@@ -222,8 +289,8 @@ export function App() {
   const deletionBlocked = diary.store.hasPending || diary.store.hasVolatileData
   const mealLog = meal ? view.mealLogs[mealLogKey(date, meal.id)] : undefined
   const showCycleEnd = section === 'scheda' && (schedule.cycleFinished || Boolean(savedRecap))
-  const workoutToday = section === 'scheda' && showDaily && <WorkoutToday configured={configured} plans={plans} diary={diary} schedule={schedule} date={date} today={today}
-    workoutWeekdays={settings.state.saved?.workoutWeekdays} onStart={start} onStartFree={startFree} onDiscard={setDiscardingSessionId} timeZone={timeZone} />
+  const workoutToday = section === 'scheda' && showDaily && <WorkoutToday configured={configured} plans={plans} workout={workout} diary={diary} schedule={schedule} date={date} today={today}
+    onFollow={followProgram} workoutWeekdays={settings.state.saved?.workoutWeekdays} onStart={start} onStartFree={startFree} onDiscard={setDiscardingSessionId} timeZone={timeZone} />
 
   return <Layout userName={settings.state.saved?.displayName} section={isSettings ? null : section} hasTimer={Boolean(diary.state.restTimer)} focus={programWizard || mealWizard || isMorningEditor} session={isSession || Boolean(historySession)} subpage={subpage}
     status={syncIndicator} sidebarStatus={<SyncIndicator store={diary.store} state={diary.state} localOnly={!configured} additional={morningSync} withLabel />}>
@@ -232,25 +299,51 @@ export function App() {
     {plans.state.message && showDaily && <p className="small muted plans-message" role="status">{plans.state.message}</p>}
     {configured && (showDaily || isSession) && <SyncStatus store={diary.store} state={diary.state} />}
     {showDaily && <>
-      <div className="day-header"><h1>{section === 'dieta' ? 'La tua dieta' : 'La tua scheda'}<span className="heading-dot">.</span></h1><SectionMenu section={section} full={configured} current={section === 'scheda' ? workout?.plan.name : menu.mealPlan?.name} /></div>
+      <div className="day-header"><h1>{section === 'dieta' ? 'La tua dieta' : 'La tua scheda'}<span className="heading-dot">.</span></h1><SectionMenu section={section} full={configured} current={section === 'scheda' ? workout?.plan.name : menu.mealPlan?.name}
+        onShare={section === 'scheda' && workout ? () => setShareWorkout(workout) : undefined} /></div>
+      {route === '/scheda' && shareWorkout && <Suspense fallback={<p role="status">Apertura della condivisione…</p>}>
+        <ProgramShareDialog planId={shareWorkout.plan.id} versions={[shareWorkout.version]} onClose={() => setShareWorkout(null)} />
+      </Suspense>}
       {showCycleEnd && workoutToday}
-      <DatePicker date={date} onChange={setDate} today={today} planned={section === 'scheda' ? schedule.trainingDates : []} done={section === 'scheda' ? schedule.sessionDates : menu.mealDates} doneLabel={section === 'scheda' ? value => view.sessions.some(session => session.date === value && session.completedAt && session.kind !== 'free') ? 'seduta completata' : 'allenamento libero completato' : 'pasti registrati'} />
+      <DatePicker date={date} onChange={setDate} today={today} planned={section === 'scheda' ? dailyPrograms.combinedTrainingDates ?? schedule.trainingDates : []} done={section === 'scheda' ? schedule.sessionDates : menu.mealDates} doneLabel={section === 'scheda' ? value => view.sessions.some(session => session.date === value && session.completedAt && session.kind !== 'free') ? 'seduta completata' : 'allenamento libero completato' : 'pasti registrati'} />
       <DateContext date={date} today={today} onToday={() => setDate(today)} />
       {section === 'scheda' && <MorningRoutineCard state={morning.state} date={date} />}
+      {section === 'scheda' && workout && !showCycleEnd && !schedule.cycleUpcoming && <DailyProgram date={date} workout={workout} options={dailyPrograms.options} onChooseProgram={planId => {
+        if (!dailyPrograms.options.some(option => option.workout.plan.id === planId)) return
+        schedule.resetDay()
+        plansStore?.chooseDailyWorkout({ date, planId })
+      }} />}
       {showCycleEnd && !activeSession && <FreeWorkoutEntry date={date} onStart={startFree} disabled={diary.state.phase !== 'ready'} />}
       {section === 'dieta'
         ? <DietToday configured={configured} plans={plans} diary={diary} menu={menu} date={date} today={today} onQuickFollow={quickFollow} />
         : !showCycleEnd && workoutToday}
     </>}
     {isHistory && <History section={section} state={view} onDate={setDate} programs={plans.state.programs}
-      current={workout?.plan ?? null} today={today} tab={page.historyTab} />}
+      current={workout?.plan ?? null} alsoCurrent={dailyPrograms.active.map(item => item.plan)} today={today} tab={page.historyTab} />}
     {section === 'scheda' && (showDaily || isMorning) && <MorningRoutineStatus store={morning.store} state={morning.state} />}
     {isMorning && <Suspense fallback={<p role="status">Apertura della routine…</p>}><MorningRoutinePage store={morning.store} state={morning.state} editing={isMorningEditor} date={date} today={today} onDate={setDate} onDirty={setMorningDirty} /></Suspense>}
     {isCatalog && <Suspense fallback={<p role="status">Apertura del catalogo…</p>}><ExerciseCatalog store={catalog.store} state={catalog.state} /></Suspense>}
     {page.isProgramStarter && <ProgramStartChoice previousTitle={savedRecap && workout?.plan.cycle ? workout.plan.name : undefined} />}
     {isPrograms && !page.isProgramStarter && <Suspense fallback={<p role="status">Apertura dei programmi…</p>}><Programs store={programs.store} state={programs.state} catalog={catalog} mode={editors.programMode} setMode={editors.setProgramMode} step={editors.programStep} setStep={editors.setProgramStep}
-      followedPlanId={plans.state.selection?.workoutPlanId ?? null} followedDays={workout?.document.days ?? null} onFollow={followProgram} onDeleted={async () => { await plans.store?.load() }} deletionBlocked={deletionBlocked} today={today} /></Suspense>}
+      followedPlanId={workout?.plan.id ?? null} preferredPlanId={plans.state.selection?.workoutPlanId ?? null} followedDays={workout?.document.days ?? null} onFollow={followProgram}
+      onProgramChanged={async id => { await refreshProgram(id) }}
+      onUnschedule={async id => { if (await plansStore?.scheduleWorkout(id, false)) await programsStore?.load() }}
+      closedCycles={closedCycles} selecting={plans.state.selecting} scheduleMessage={plans.state.message} onDeleted={async () => { await plans.store?.load() }} deletionBlocked={deletionBlocked} today={today} receivedProgramId={page.receivedProgramId} /></Suspense>}
+    {confirmShareExit && <Modal label="Uscire dalla modifica?" onClose={() => setConfirmShareExit(false)}>
+      <h2>Uscire dalla modifica?</h2>
+      <p>Le modifiche non salvate andranno perse. La copia resterà nei tuoi programmi.</p>
+      <div className="program-actions">
+        <button className="button secondary" onClick={() => setConfirmShareExit(false)}>Resta qui</button>
+        <button className="button danger" onClick={() => { allowShareExit.current = true; setConfirmShareExit(false); window.history.back() }}>Esci</button>
+      </div>
+    </Modal>}
     {isProgress && <Progress workout={workout} days={schedule.baseDays} sessions={schedule.programSessions} today={today} swaps={view.swaps ?? []} />}
+    {page.closingPlanId && <><SubpageHeader back="#/scheda/programmi" backLabel="Torna a Programmi" title="Fine ciclo" />
+      {closingWorkout?.plan.cycle && cycleInfo(closingWorkout.plan.cycle, today).status === 'finished'
+        ? <CloseWorkoutCycle workout={closingWorkout} days={workoutDaysFromProgram(withCatalogMuscleGroups(closingWorkout.document, catalog.state.rows))}
+          plans={plans} diary={diary} today={today} review onExtend={() => navigate('/scheda')} />
+        : <p role="status">{plans.state.phase === 'loading' ? 'Caricamento del programma…' : 'Ciclo non disponibile.'}</p>}
+    </>}
     {isCycleReport && <CycleReport workout={workout} today={today}
       savedRecap={savedRecap} archiveBack={page.archivedCycleKey ? `#${historyRoute('passati')}` : undefined} onViewed={diary.store.markCycleViewed}
       loading={diary.state.phase === 'loading' || (!page.archivedCycleKey && plans.state.phase === 'loading')} />}
@@ -261,8 +354,8 @@ export function App() {
     {isSession && (activeSession ? <SessionView key={activeSession.id} session={activeSession} sessions={view.sessions} onChange={updateResult(activeSession.id)} onNote={updateNote(activeSession.id)}
       onDifferentMachine={(id, checked) => diary.store.setDifferentMachine(activeSession.id, id, checked)} onTrial={checked => diary.store.setTrial(activeSession.id, checked)} syncSlot={syncIndicator}
       editing={{ store: diary.store, catalog, context: diary.state.workoutContext?.[activeSession.id] }}
-      exerciseActions={exercise => <WorkoutReplacement exercise={exercise} session={activeSession} sessions={view.sessions} days={schedule.baseDays} changes={view.changes ?? []} swaps={view.swaps ?? []} catalog={catalog} store={diary.store} today={today}
-        enabled={schedule.weekly && workout?.version.id === activeSession.versionId} announce={setAnnouncement}
+      exerciseActions={exercise => <WorkoutReplacement exercise={exercise} session={activeSession} sessions={view.sessions} days={sessionDays} changes={view.changes ?? []} swaps={view.swaps ?? []} catalog={catalog} store={diary.store} today={today}
+        enabled={isWeekly(sessionDays)} announce={setAnnouncement}
         onApplied={change => {
           const message = change.partner ? 'Esercizi scambiati' : 'Esercizio sostituito'
           setAnnouncement(message)

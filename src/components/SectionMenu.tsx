@@ -10,7 +10,7 @@ interface SectionMenuEntry { href: string; icon: IconName; title: string; detail
  * gli strumenti di gestione in un pannello «Gestisci», una voce per area senza doppioni.
  * Modifica e importazione stanno nelle pagine Programmi e Piani; `current` è il piano seguito.
  */
-export function SectionMenu({ section, full, current = null }: { section: 'dieta' | 'scheda'; full: boolean; current?: string | null }) {
+export function SectionMenu({ section, full, current = null, onShare }: { section: 'dieta' | 'scheda'; full: boolean; current?: string | null; onShare?: () => void }) {
   const [open, setOpen] = useState(false)
   const detail = current ?? undefined
   const entries: SectionMenuEntry[] = !full ? [] : section === 'scheda'
@@ -26,6 +26,9 @@ export function SectionMenu({ section, full, current = null }: { section: 'dieta
       <nav className="section-menu" aria-label={title}>
         <h2>{title}</h2>
         {entries.map(entry => <a key={entry.href} href={entry.href} onClick={() => setOpen(false)}><Icon name={entry.icon} size={20} /><span><strong>{entry.title}</strong>{entry.detail && <small>{entry.detail}</small>}</span><Icon name="chevron" size={20} /></a>)}
+        {onShare && <button className="section-menu-action" type="button" onClick={() => { setOpen(false); onShare() }}>
+          <Icon name="link" size={20} /><span><strong>Condividi scheda</strong>{detail && <small>{detail}</small>}</span><Icon name="chevron" size={20} />
+        </button>}
       </nav>
     </Modal>}
   </div>

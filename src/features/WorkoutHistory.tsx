@@ -79,21 +79,22 @@ function CycleLabel({ entry, today, actual }: { entry: HistoryCycle; today: stri
   </>
 }
 
-export function WorkoutHistory({ state, programs, current, today, tab }: {
-  state: DiaryData; programs: ProgramRoot[]; current: ProgramRoot | null; today: string; tab: HistoryTab
+export function WorkoutHistory({ state, programs, current, alsoCurrent, today, tab }: {
+  state: DiaryData; programs: ProgramRoot[]; current: ProgramRoot | null; alsoCurrent?: ProgramRoot[]; today: string; tab: HistoryTab
 }) {
-  const history = workoutHistory(state, programs, current, today)
+  const history = workoutHistory(state, programs, current, today, alsoCurrent)
+  const currentCycles = history.current ? [history.current, ...history.alsoCurrent] : history.alsoCurrent
   const emptyCurrent = history.expiredSelection?.recap ? 'Il programma selezionato è concluso. Trovi le sedute in Passati.'
     : history.expiredSelection ? 'Il ciclo è arrivato alla fine. Puoi terminarlo o estenderlo dalla Scheda.' : 'Nessun programma attivo.'
   return <>
     <SubpageHeader back="#/scheda" backLabel="Torna alla scheda" title="Storico allenamenti" />
     <Segmented value={tab} options={tabs} onChange={value => navigate(historyRoute(value))} label="Storico allenamenti" className="workout-history-tabs" />
-    {tab === 'attuale' && (history.current ? <section aria-label="Programma attuale">
-      <div className="workout-history-current panel"><CycleLabel entry={history.current} today={today} actual /></div>
-      {history.current.sessions.length > 0
-        ? <SessionGroups key={history.current.key} sessions={history.current.sessions} cycle={history.current.cycle} tab={tab} openLatest />
+    {tab === 'attuale' && (currentCycles.length ? currentCycles.map(entry => <section key={entry.key} aria-label={currentCycles.length === 1 ? 'Programma attuale' : entry.title}>
+      <div className="workout-history-current panel"><CycleLabel entry={entry} today={today} actual /></div>
+      {entry.sessions.length > 0
+        ? <SessionGroups sessions={entry.sessions} cycle={entry.cycle} tab={tab} openLatest />
         : <p className="panel workout-history-empty">Le sedute del programma compariranno qui appena le registri.</p>}
-    </section> : <p className="panel workout-history-empty">{emptyCurrent}</p>)}
+    </section>) : <p className="panel workout-history-empty">{emptyCurrent}</p>)}
     {tab === 'passati' && (history.past.length ? <div className="workout-history-cycles">
       {history.past.map(entry => <HistoryDisclosure className="panel workout-history-cycle" key={entry.key}
         label={<CycleLabel entry={entry} today={today} />}>

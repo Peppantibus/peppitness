@@ -45,7 +45,11 @@ export class ProgramsStore {
     if (revising && document && base) return !sameContent(document, base.document) || document.title.trim() !== base.plan.name || !sameCycle(cycleDraft, base.plan.cycle)
     return Boolean(document && (base ? JSON.stringify(document) !== JSON.stringify(base.document) : document.title || document.guidance || document.days.length))
   }
-  get pending() { return this.dirty || ['saving', 'publishing', 'checking', 'uncertain', 'conflict', 'deleting'].includes(this.state.phase) }
+  get cycleDirty() {
+    const { base, cycleDraft } = this.state
+    return Boolean(cycleDraft && !sameCycle(cycleDraft, base?.plan.cycle))
+  }
+  get pending() { return this.dirty || this.cycleDirty || ['saving', 'publishing', 'checking', 'uncertain', 'conflict', 'deleting'].includes(this.state.phase) }
   get canReplace() {
     return this.state.intent === 'save' && (this.state.remote ? this.state.remote.version.status === 'draft' && !this.state.remote.plan.archivedAt : !this.state.base)
   }
@@ -111,7 +115,7 @@ export class ProgramsStore {
       || document.id !== this.state.document.id || document.planId !== this.state.document.planId) return
     this.emit({ document, message: '' })
   }
-  close = (message = '') => { if (this.state.phase === 'ready') this.emit({ document: null, base: null, remote: null, message, renewalFrom: null, revising: false }) }
+  close = (message = '') => { if (this.state.phase === 'ready') this.emit({ document: null, base: null, remote: null, message, cycleDraft: null, renewalFrom: null, revising: false }) }
   /**
    * Apre in modifica la versione pubblicata caricata, senza duplicarla: stessi ID, nome del programma
    * come titolo e ciclo salvato. Finché nulla cambia la modifica non risulta «da salvare».
@@ -287,6 +291,6 @@ export class ProgramsStore {
   useRemote = () => {
     if (this.state.phase !== 'conflict') return
     if (this.state.remote) this.accept(this.state.remote, 'Versione online caricata. Verifica i contenuti prima di salvare o pubblicare.')
-    else this.emit({ phase: 'ready', document: null, base: null, remote: null, message: 'Bozza locale scartata.', revising: false })
+    else this.emit({ phase: 'ready', document: null, base: null, remote: null, message: 'Bozza locale scartata.', cycleDraft: null, revising: false })
   }
 }

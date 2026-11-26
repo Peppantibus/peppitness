@@ -99,6 +99,19 @@ test('rinnovo: nuovo programma con stessa settimana tipo e identità distinte', 
   assert.equal(validateProgram(copy, true), null)
 })
 
+test('le date modificate rendono la bozza pendente solo fino alla chiusura', async () => {
+  const { store, initial, writes } = await opened()
+  store.setCycleDraft({ start: '2026-12-12', weeks: 4 })
+  assert.equal(store.dirty, false)
+  assert.equal(store.pending, true)
+  store.close()
+  assert.equal(store.pending, false)
+  await store.open(initial.version.id)
+  assert.equal(store.getSnapshot().base?.version.id, initial.version.id)
+  assert.equal(store.getSnapshot().cycleDraft, null)
+  assert.deepEqual(writes, [])
+})
+
 test('eliminazione programma e tutti i programmi aggiorna l’elenco', async () => {
   const first = saved(), fake = fixture(first), store = new ProgramsStore(fake.repo)
   await store.load()

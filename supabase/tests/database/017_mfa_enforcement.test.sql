@@ -4,7 +4,7 @@ create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions, pg_catalog;
 select no_plan();
 
--- Struttura: nessuna tabella public con RLS senza vincolo MFA, nessuna RPC definer senza controllo.
+-- L'anteprima da link legge la sola fotografia pubblica anche senza sessione.
 select is((select count(*)::integer from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind = 'r' and c.relrowsecurity
       and not exists (select 1 from pg_policy p where p.polrelid = c.oid and p.polname = 'mfa_aal2_required' and not p.polpermissive)),
@@ -12,8 +12,9 @@ select is((select count(*)::integer from pg_class c join pg_namespace n on n.oid
 select is((select count(*)::integer from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.prosecdef and p.prokind = 'f' and p.proname <> 'is_mfa_satisfied'
       and has_function_privilege('authenticated', p.oid, 'execute')
+      and p.oid is distinct from to_regprocedure('public.read_workout_program_share(uuid)')::oid
       and position('require_mfa' in pg_get_functiondef(p.oid)) = 0),
-  0, 'ogni RPC definer eseguibile dal client richiama require_mfa');
+  0, 'ogni RPC definer con accesso a dati privati richiama require_mfa');
 select ok(has_function_privilege('authenticated', 'public.is_mfa_satisfied()', 'execute')
   and not has_function_privilege('anon', 'public.is_mfa_satisfied()', 'execute'), 'stato MFA leggibile solo da authenticated');
 select ok(not has_function_privilege('authenticated', 'peppitness_private.require_mfa()', 'execute'), 'helper MFA non invocabile dal client');
