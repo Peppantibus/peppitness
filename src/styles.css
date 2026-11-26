@@ -1154,8 +1154,15 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .program-list-tools { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: var(--space-2) 0 var(--space-4); }
 .program-list-tools .text-button:not(.delete-link) { padding-left: 0; color: var(--color-text-muted); }
 .program-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.program-card-title { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+.program-options { flex-shrink: 0; }
 .program-card h2, .program-editor h2 { font-size: var(--text-lg); }
 .program-card.is-followed { border-color: var(--success-border); }
+.program-card.is-received { border-color: var(--color-primary); }
+.daily-program { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); }
+.daily-program > p { overflow-wrap: anywhere; }
+.daily-program-change { color: var(--color-primary); }
+.daily-program-option[aria-pressed="true"] { color: var(--color-primary); }
 .program-card .program-actions { margin-top: var(--space-4); }
 .program-versions { margin-top: var(--space-3); padding-top: var(--space-1); border-top: 1px solid var(--color-border); }
 .program-versions summary { display: flex; align-items: center; min-height: var(--touch); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-muted); cursor: pointer; }
@@ -1356,6 +1363,7 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .section-menu :is(a, .section-menu-action):is(:hover, :active) + :is(a, .section-menu-action)::before { opacity: 0; }
 .section-menu :is(a, .section-menu-action) > svg:first-child { color: var(--color-primary); }
 .section-menu :is(a, .section-menu-action) > svg:last-child { color: var(--color-text-muted); }
+.section-menu .program-option-delete, .section-menu .program-option-delete > svg:first-child { color: var(--danger-fg); }
 .section-menu strong, .section-menu small { display: block; }
 .section-menu strong { font-size: var(--text-base); }
 .section-menu small { overflow: hidden; margin-top: 1px; font-size: var(--text-sm); color: var(--color-text-muted); white-space: nowrap; text-overflow: ellipsis; }

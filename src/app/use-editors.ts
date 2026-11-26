@@ -6,7 +6,7 @@ import type { MealWizardStep } from '../features/MealPlanWizard'
 import type { WizardStep } from '../features/ProgramWizard'
 import type { PlansState, PlansStore } from '../persistence/plans-store'
 import type { ProgramsState, ProgramsStore } from '../persistence/programs-store'
-import { programToOpen, replaceRoute } from './route'
+import { replaceRoute } from './route'
 
 type Mode = 'wizard' | 'advanced'
 
@@ -29,7 +29,7 @@ export function useEditors({ route, programs, plans, workout, today }: {
   const opening = useRef(false)
 
   const programsStore = programs.store, programsReady = programs.state.phase === 'ready', programDocument = programs.state.document, index = programs.state.index
-  const plansStore = plans.store, plansReady = plans.state.phase === 'ready', mealEditor = plans.state.editor.phase, followedProgram = plans.state.selection?.workoutPlanId
+  const plansStore = plans.store, plansReady = plans.state.phase === 'ready', mealEditor = plans.state.editor.phase, followedProgram = workout?.plan.id ?? plans.state.selection?.workoutPlanId
   useEffect(() => {
     // Lo stato degli editor cambia qui di proposito: il collegamento si consuma solo quando lo store,
     // caricato su richiesta, è pronto. Ogni ramo sostituisce subito la rotta, quindi non si ripete.
@@ -45,12 +45,10 @@ export function useEditors({ route, programs, plans, workout, today }: {
       }
       replaceRoute('/scheda/programmi')
     }
-    const openPlan = programToOpen(route)
-    if ((route === '/scheda/programmi/modifica' || openPlan) && programsStore && programsReady && !opening.current) {
+    if (route === '/scheda/programmi/modifica' && programsStore && programsReady && !opening.current) {
       // Dalla Scheda: apre la versione in uso; il database decide se aggiornarla o crearne una nuova.
-      const item = index.find(value => value.plan.id === (openPlan ?? followedProgram))
-      const target = openPlan && item?.versions[0]?.status === 'draft' ? item.versions[0]
-        : item?.versions.find(version => version.id === item.plan.activeVersionId) ?? item?.versions[0]
+      const item = index.find(value => value.plan.id === followedProgram)
+      const target = item?.versions.find(version => version.id === item.plan.activeVersionId) ?? item?.versions[0]
       if (programDocument || !target) { replaceRoute('/scheda/programmi'); return }
       opening.current = true
       void programsStore.open(target.id).then(() => {

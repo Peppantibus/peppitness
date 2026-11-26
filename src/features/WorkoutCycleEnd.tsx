@@ -44,9 +44,10 @@ function ExtendCycle({ info, choices, onClose, onExtend }: {
   </Modal>
 }
 
-export function WorkoutCycleEnd({ info, name, today, recap, waiting, blocked, onFinish, onExtend }: {
+export function WorkoutCycleEnd({ info, name, today, recap, waiting, blocked, onFinish, onExtend, recapHref = '#/scheda/riepilogo', nextHref = createWorkoutProgramHref }: {
   info: CycleInfo; name: string; today: string; recap?: CycleRecap; waiting: boolean; blocked: boolean
   onFinish: () => Promise<CycleFinishResult>; onExtend?: (weeks: number) => Promise<boolean>
+  recapHref?: string; nextHref?: string
 }) {
   const [extending, setExtending] = useState(false)
   const [finishing, setFinishing] = useState(false)
@@ -66,8 +67,8 @@ export function WorkoutCycleEnd({ info, name, today, recap, waiting, blocked, on
       {!recap && <p>Il ciclo era previsto fino al {shortDate(info.end)}.</p>}
     </div>
     {recap ? <div className="cycle-end-actions">
-      {recap.unseen && <a className="button cycle-end-primary" href="#/scheda/riepilogo">Apri il tuo Wrapped<Icon name="arrow" size={20} /></a>}
-      <a className={`button ${recap.unseen ? 'cycle-end-secondary' : 'cycle-end-primary'}`} href={createWorkoutProgramHref}>
+      {(recap.unseen || recapHref !== '#/scheda/riepilogo') && <a className={`button ${recap.unseen ? 'cycle-end-primary' : 'cycle-end-secondary'}`} href={recapHref}>{recap.unseen ? 'Apri il tuo Wrapped' : 'Rivedi il Wrapped'}<Icon name="arrow" size={20} /></a>}
+      <a className={`button ${recap.unseen ? 'cycle-end-secondary' : 'cycle-end-primary'}`} href={nextHref}>
         Crea un nuovo programma<Icon name={recap.unseen ? 'plus' : 'arrow'} size={20} />
       </a>
     </div> : waiting ? <p role="status">Caricamento del diario…</p> : blocked ? <p>Termina la seduta in corso prima di chiudere il ciclo.</p> : <div className="cycle-end-actions">

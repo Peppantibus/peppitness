@@ -14,7 +14,7 @@ export interface ProgramDocument { planId: string; id: string; title: string; gu
 export type ProgramPreviewDocument = Pick<ProgramDocument, 'title' | 'guidance' | 'days'>
 /** Ciclo: primo giorno e durata in settimane; la settimana tipo si ripete per tutto il ciclo. */
 export interface ProgramCycle { start: string; weeks: number }
-export interface ProgramRoot { id: string; name: string; revision: number; activeVersionId: string | null; archivedAt: string | null; cycle?: ProgramCycle | null; updatedAt?: string | null }
+export interface ProgramRoot { id: string; name: string; revision: number; activeVersionId: string | null; archivedAt: string | null; cycle?: ProgramCycle | null; updatedAt?: string | null; scheduleEnabled?: boolean | null }
 export interface ProgramVersion { id: string; planId: string; title: string; guidance: string; number: number; revision: number; status: 'draft' | 'published'; updatedAt?: string | null; publishedAt?: string | null }
 export interface ProgramIndex { plan: ProgramRoot; versions: ProgramVersion[] }
 export interface SavedProgram { plan: ProgramRoot; version: ProgramVersion; document: ProgramDocument }

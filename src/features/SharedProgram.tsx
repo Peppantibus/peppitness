@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { programShareHash } from '../app/program-share-route'
+import { navigate } from '../app/route'
 import { useAuth } from '../auth/AuthProvider'
 import { BrandLogo } from '../components/BrandLogo'
-import { Icon } from '../components/Icon'
 import { createProgramSharesRepository, ProgramShareFailure, readProgramShare } from '../persistence/program-shares-repository'
 import type { ProgramPreviewDocument } from '../domain/programs'
 import { ProgramPreview } from './ProgramPreview'
@@ -51,30 +51,29 @@ export function SharedProgram({ token }: { token: string | null }) {
 function SaveSharedProgram({ token, repository, loading, onMissing }: {
   token: string; repository: ReturnType<typeof createProgramSharesRepository> | null; loading: boolean; onMissing: () => void
 }) {
-  const [copy, setCopy] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const mounted = useRef(false)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const save = async () => {
     if (!repository || saving) return
+    const originHash = window.location.hash
     setSaving(true)
     setError('')
     try {
-      setCopy(await repository.save(token))
+      const copy = await repository.save(token)
+      if (mounted.current && window.location.hash === originHash) navigate(`/scheda/programmi/ricevuta/${copy}`)
     } catch (failure) {
+      if (!mounted.current || window.location.hash !== originHash) return
       const code = failure instanceof ProgramShareFailure ? failure.code : undefined
       if (code === 'PT404') onMissing()
       else if (code === '42501') window.location.hash = programShareHash(token, true)
       else setError(code === 'PT410' ? 'Hai già salvato e poi eliminato questa copia.' : 'Salvataggio non confermato. Controlla la connessione e riprova.')
     } finally {
-      setSaving(false)
+      if (mounted.current) setSaving(false)
     }
   }
 
-  if (copy) return <>
-    <p role="status"><strong>Scheda salvata tra i tuoi programmi.</strong></p>
-    <p>Apri la tua copia per modificarla e scegliere quando iniziare.</p>
-    <a className="button primary" href={`#/scheda/programmi/apri/${copy}`}>Apri la mia copia<Icon name="arrow" size={20} /></a>
-  </>
   return <>
     <p>{repository ? 'La copia sarà una bozza modificabile. Da lì potrai scegliere quando iniziare.' : 'Accedi con il tuo account Peppitness per salvarne una copia.'}</p>
     {repository && <p className="small muted">Gli esercizi comuni della scheda già presenti nel tuo archivio verranno riattivati se necessario.</p>}

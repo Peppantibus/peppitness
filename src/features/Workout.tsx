@@ -31,8 +31,8 @@ import { SessionExerciseActions, SessionExerciseAddition } from './SessionExerci
 /** Posizione nel ciclo del programma seguito, già formulata per la Scheda. */
 export interface CycleSummary { label: string; detail?: string; ratio: number | null }
 
-export function Workout({ day, days, planTitle, planGuidance, date, today, sessions, onDay, cycle, progressHref, activeSession, onStart, onDiscard, onCancelSelection, onStartFree, freeAvailable = true, scheduleActions, scheduleStatus, suggestedDayId, weekly = false, workoutWeekdays = [] }: {
-  day: WorkoutDay; days: WorkoutDay[]; planTitle: string; planGuidance?: string; date: string; today: string; sessions: WorkoutSession[]; onDay: (id: string) => void
+export function Workout({ day, days, planId, planTitle, planGuidance, date, today, sessions, onDay, cycle, progressHref, activeSession, onStart, onDiscard, onCancelSelection, onStartFree, freeAvailable = true, scheduleActions, scheduleStatus, suggestedDayId, weekly = false, workoutWeekdays = [] }: {
+  day: WorkoutDay; days: WorkoutDay[]; planId: string; planTitle: string; planGuidance?: string; date: string; today: string; sessions: WorkoutSession[]; onDay: (id: string) => void
   onStartFree?: () => void; freeAvailable?: boolean
   scheduleActions?: (onChooseDay: () => void) => ReactNode
   scheduleStatus?: ReactNode
@@ -50,7 +50,9 @@ export function Workout({ day, days, planTitle, planGuidance, date, today, sessi
   const [expanded, setExpanded] = useState(false)
   const totalSets = day.exercises.reduce((sum, exercise) => sum + exercise.sets, 0)
   const optionalSets = day.exercises.reduce((sum, exercise) => sum + (exercise.optionalSets ?? 0), 0)
-  const previousDay = sessions.filter(session => session.completedAt && (session.day.id === day.id || session.day.label === day.label) && session.date <= date)
+  const isThisDay = (session: WorkoutSession) => session.kind !== 'free' && (session.day.id === day.id ||
+    ((session.planId ?? 'local') === planId && session.day.label === day.label))
+  const previousDay = sessions.filter(session => session.completedAt && isThisDay(session) && session.date <= date)
     .sort((a, b) => b.date.localeCompare(a.date) || b.startedAt.localeCompare(a.startedAt))[0]
   const weekdayName = (label: string) => weekdays.find(weekday => weekday.code === label)?.name ?? label
   const ofDay = (label: string) => { const name = weekdayName(label).toLowerCase(); return name === 'domenica' ? `della ${name}` : `del ${name}` }
@@ -60,7 +62,7 @@ export function Workout({ day, days, planTitle, planGuidance, date, today, sessi
     : `Seduta ${day.label}${day.id === suggestedDayId ? ' · suggerita' : ''}`
   // Allenamento in corso: se è proprio questa seduta in questa data la card diventa «in corso»
   // e il banner sarebbe un doppione; se è un'altra, il banner resta e la card non finge di riprenderla.
-  const activeHere = Boolean(activeSession && activeSession.date === date && (activeSession.day.id === day.id || activeSession.day.label === day.label))
+  const activeHere = Boolean(activeSession && activeSession.date === date && isThisDay(activeSession))
   const activeElsewhere = Boolean(activeSession) && !activeHere
   const activeRequired = activeSession ? activeSession.day.exercises.reduce((sum, exercise) => sum + exercise.sets, 0) : 0
   const activeDone = activeSession ? activeSession.day.exercises.reduce((sum, exercise) => sum + Math.min(exercise.sets, (activeSession.results[exercise.id] ?? []).filter(set => set.completed).length), 0) : 0

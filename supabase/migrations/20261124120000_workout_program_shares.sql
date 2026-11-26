@@ -138,6 +138,9 @@ declare
   copy_plan uuid;
   copy_version uuid := gen_random_uuid();
   copy_days jsonb;
+  copy_title text;
+  copy_suffix text;
+  copy_number integer := 1;
   exercise_ids jsonb := '{}'::jsonb;
   exercise_item record;
   exercise_data jsonb;
@@ -158,6 +161,15 @@ begin
     return copy_plan;
   end if;
   copy_plan := gen_random_uuid();
+
+  -- Due link diversi per lo stesso destinatario devono vedere i nomi già assegnati.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('peppitness.program-share:' || actor::text, 0));
+  copy_title := share.document->>'title';
+  while exists (select 1 from public.workout_plans where owner_id = actor and lower(name) = lower(copy_title)) loop
+    copy_suffix := case when copy_number = 1 then ' (copia)' else ' (copia ' || copy_number || ')' end;
+    copy_title := rtrim(left(share.document->>'title', 160 - char_length(copy_suffix))) || copy_suffix;
+    copy_number := copy_number + 1;
+  end loop;
 
   for exercise_item in
     select * from (
@@ -188,7 +200,7 @@ begin
   select jsonb_agg(jsonb_build_object('id', gen_random_uuid(), 'label', d.value->'label',
     'title', d.value->'title', 'note', d.value->'note', 'exercises', '[]'::jsonb) order by d.ordinality)
     into copy_days from jsonb_array_elements(share.document->'days') with ordinality d;
-  perform public.save_workout_draft(copy_plan, copy_version, 0, share.document->>'title',
+  perform public.save_workout_draft(copy_plan, copy_version, 0, copy_title,
     share.document->>'guidance', copy_days);
 
   -- Usa i riferimenti del destinatario e le istruzioni congelate nella fotografia.

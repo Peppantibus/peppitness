@@ -2,6 +2,9 @@ import { cleanMealPlanDraft, mealPlanTooLarge, newMealPlan, sameMealPlan, valida
 import type { MealPlan, MealPlanDraft } from '../domain/meal-plans.ts'
 import type { ProgramIndex, SavedProgram } from '../domain/programs.ts'
 import { withCatalogMuscleGroups } from '../domain/programs.ts'
+import { isLocalDate } from '../domain/dates.ts'
+import { isExerciseId } from '../domain/exercises.ts'
+import type { DailyProgramChoice } from '../domain/workout-schedule.ts'
 import type { CatalogExercise } from '../domain/exercises.ts'
 import type { KeyValueStorage } from './diary-store.ts'
 import { PlansFailure } from './plans-repository.ts'
@@ -19,6 +22,8 @@ export interface PlansState {
   selection: ActiveSelection | null
   /** Versione corrente del programma selezionato, letta per la Scheda quotidiana. */
   workout: SavedProgram | null
+  plannedWorkouts: SavedProgram[]
+  dailyWorkoutChoice: DailyProgramChoice | null
   mealPlans: MealPlan[]
   selecting: boolean
   deleting?: boolean
@@ -27,7 +32,7 @@ export interface PlansState {
   message: string
   editor: MealEditorState
 }
-interface Cache { version: 1; programs: ProgramIndex[]; selection: ActiveSelection | null; workout: SavedProgram | null; mealPlans: MealPlan[] }
+interface Cache { version: 1; programs: ProgramIndex[]; selection: ActiveSelection | null; workout: SavedProgram | null; mealPlans: MealPlan[]; plannedWorkouts?: SavedProgram[] }
 
 const closedEditor = (): MealEditorState => ({ phase: 'closed', draft: null, base: null, remote: null, message: '' })
 
@@ -47,29 +52,42 @@ export class PlansStore {
   constructor(plans: PlansRepository, programs: ProgramsRepository, storage: KeyValueStorage, owner: string) {
     this.plans = plans; this.programs = programs; this.storage = storage; this.key = `peppitness:plans:v1:${owner}`
     const cache = this.read()
-    this.state = cache ? { phase: 'ready', ...cache, selecting: false, cached: true, message: '', editor: closedEditor() }
-      : { phase: 'loading', programs: [], selection: null, workout: null, mealPlans: [], selecting: false, cached: false, message: '', editor: closedEditor() }
+    const dailyWorkoutChoice = this.readDailyWorkoutChoice()
+    this.state = cache ? { ...cache, phase: 'ready', plannedWorkouts: cache.plannedWorkouts ?? [], dailyWorkoutChoice, selecting: false, cached: true, message: '', editor: closedEditor() }
+      : { phase: 'loading', programs: [], selection: null, workout: null, plannedWorkouts: [], dailyWorkoutChoice, mealPlans: [], selecting: false, cached: false, message: '', editor: closedEditor() }
   }
   private read(): Omit<Cache, 'version'> | null {
-    try { const raw = this.storage.get(this.key); const cache = raw ? JSON.parse(raw) as Cache : null; return cache?.version === 1 ? { programs: cache.programs, selection: cache.selection, workout: cache.workout, mealPlans: cache.mealPlans } : null }
+    try { const raw = this.storage.get(this.key); const cache = raw ? JSON.parse(raw) as Cache : null; return cache?.version === 1 ? { programs: cache.programs, selection: cache.selection, workout: cache.workout, mealPlans: cache.mealPlans, plannedWorkouts: cache.plannedWorkouts } : null }
     catch { return null }
+  }
+  private readDailyWorkoutChoice(): DailyProgramChoice | null {
+    try {
+      const raw = this.storage.get(`${this.key}:giorno`)
+      const choice = raw ? JSON.parse(raw) as DailyProgramChoice : null
+      return choice && typeof choice.date === 'string' && isLocalDate(choice.date) && typeof choice.planId === 'string' && isExerciseId(choice.planId) ? choice : null
+    } catch { return null }
   }
   private emit(value: Partial<PlansState>) {
     if (this.stopped) return
     this.state = { ...this.state, ...value }
     if (this.state.phase === 'ready' && !this.state.cached) {
-      const { programs, selection, workout, mealPlans } = this.state
-      try { this.storage.set(this.key, JSON.stringify({ version: 1, programs, selection, workout, mealPlans } satisfies Cache)) } catch { /* copia offline non disponibile */ }
+      const { programs, selection, workout, mealPlans, plannedWorkouts } = this.state
+      try { this.storage.set(this.key, JSON.stringify({ version: 1, programs, selection, workout, mealPlans, plannedWorkouts } satisfies Cache)) } catch { /* copia offline non disponibile */ }
     }
     this.listeners.forEach(listener => listener())
   }
   private editor(value: Partial<MealEditorState>) { this.emit({ editor: { ...this.state.editor, ...value } }) }
   /** Conserva nella copia offline della scheda i gruppi letti online per questo account. */
   applyCatalogMuscleGroups = (rows: readonly CatalogExercise[]) => {
-    const workout = this.state.workout
-    if (!workout || this.state.phase !== 'ready' || this.state.cached) return
-    const document = withCatalogMuscleGroups(workout.document, rows)
-    if (JSON.stringify(document) !== JSON.stringify(workout.document)) this.emit({ workout: { ...workout, document } })
+    if (this.state.phase !== 'ready' || this.state.cached) return
+    const enrich = (workout: SavedProgram) => {
+      const document = withCatalogMuscleGroups(workout.document, rows)
+      return JSON.stringify(document) === JSON.stringify(workout.document) ? workout : { ...workout, document }
+    }
+    const { workout, plannedWorkouts } = this.state
+    const preferred = workout && enrich(workout)
+    const planned = plannedWorkouts.map(enrich)
+    if (preferred !== workout || planned.some((item, index) => item !== plannedWorkouts[index])) this.emit({ workout: preferred, plannedWorkouts: planned })
   }
   getSnapshot = () => this.state
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
@@ -80,7 +98,7 @@ export class PlansStore {
     controllers.forEach(controller => controller?.abort())
   }
   /** Uscita esplicita: rimuove la copia offline dei piani di questo account. */
-  clearDevice = () => { this.stop(); try { this.storage.remove(this.key) } catch { /* archivio non disponibile */ } }
+  clearDevice = () => { this.stop(); try { this.storage.remove(this.key); this.storage.remove(`${this.key}:giorno`) } catch { /* archivio non disponibile */ } }
   get mealDirty() {
     const { draft, base } = this.state.editor
     return Boolean(draft && (base ? !sameMealPlan(draft, base) : draft.name || draft.document.guidance || draft.document.days.length))
@@ -102,13 +120,39 @@ export class PlansStore {
       const programs = await this.programs.list(signal)
       const selection = await this.plans.selection(signal)
       const mealPlans = await this.plans.mealPlans(signal)
-      const workout = await this.workoutFor(selection, programs, signal)
-      if (this.loading === controller) this.emit({ phase: 'ready', programs, selection, workout, mealPlans, cached: false, message: '' })
+      const [workout, documents] = await Promise.all([
+        this.workoutFor(selection, programs, signal),
+        Promise.all(programs.flatMap(({ plan }) => plan.scheduleEnabled === true && plan.id !== selection?.workoutPlanId && plan.cycle && plan.activeVersionId && !plan.archivedAt
+          ? [this.programs.get(plan.activeVersionId, signal)] : [])),
+      ])
+      const plannedWorkouts = documents.filter((document): document is SavedProgram => document !== null)
+      if (this.loading === controller) this.emit({ phase: 'ready', programs, selection, workout, plannedWorkouts, mealPlans, cached: false, message: '' })
     } catch {
       if (this.loading !== controller) return
       this.emit(this.state.phase === 'ready' ? { cached: true, message: 'Non riesco ad aggiornare i piani online: stai usando la copia salvata sul dispositivo.' }
         : { phase: 'error', message: 'Non riesco a caricare i tuoi piani. Controlla la connessione e riprova.' })
     } finally { if (this.loading === controller) this.loading = null }
+  }
+
+  chooseDailyWorkout = (choice: DailyProgramChoice) => {
+    try { this.storage.set(`${this.key}:giorno`, JSON.stringify(choice)) } catch { /* scelta disponibile finché l’app è aperta */ }
+    this.emit({ dailyWorkoutChoice: choice })
+  }
+
+  scheduleWorkout = async (planId: string, enabled: boolean) => {
+    if (this.state.phase !== 'ready' || this.state.selecting || !this.programs.setSchedule) return false
+    const controller = new AbortController(); this.writing = controller
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+    this.emit({ selecting: true, message: '' })
+    try {
+      try { await this.programs.setSchedule(planId, enabled, signal) }
+      catch { /* Dopo una risposta persa si verifica lo stato online. */ }
+      if (this.writing !== controller) return false
+      await this.load()
+      const confirmed = !this.state.cached && this.state.programs.find(item => item.plan.id === planId)?.plan.scheduleEnabled === enabled
+      if (!confirmed) this.emit({ message: 'Pianificazione non confermata. Controlla il ciclo e riprova.' })
+      return confirmed
+    } finally { if (this.writing === controller) { this.writing = null; this.emit({ selecting: false }) } }
   }
 
   /** Cambia il programma o il piano alimentare seguito. Mai automatico. */
@@ -140,15 +184,15 @@ export class PlansStore {
     }
   }
 
-  extendWorkoutCycle = async (weeks: number) => {
-    const workout = this.state.workout
+  extendWorkoutCycle = async (weeks: number, workout = this.state.workout) => {
     if (!workout || this.state.phase !== 'ready' || this.state.selecting || !this.programs.extendCycle) return false
     const controller = new AbortController(); this.writing = controller
     this.emit({ selecting: true, message: '' })
     try {
       const plan = await this.programs.extendCycle(workout.plan, weeks, AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]))
       if (this.writing !== controller) return false
-      this.emit({ workout: { ...workout, plan }, programs: this.state.programs.map(item => item.plan.id === plan.id ? { ...item, plan } : item),
+      this.emit({ workout: this.state.workout?.plan.id === plan.id ? { ...workout, plan } : this.state.workout,
+        plannedWorkouts: this.state.plannedWorkouts.map(item => item.plan.id === plan.id ? { ...item, plan } : item), programs: this.state.programs.map(item => item.plan.id === plan.id ? { ...item, plan } : item),
         cached: false, message: `Ciclo esteso a ${weeks} settimane.` })
       return true
     } catch (error) {
