@@ -4,15 +4,14 @@ import { formatDate } from '../domain/dates'
 import { sessionSummary } from '../domain/records'
 import { formatResult } from '../domain/workout'
 import type { WorkoutSession } from '../domain/types'
-import type { TimingCorrection } from '../domain/session-timing'
 import { SessionTiming } from './SessionTiming'
 
 const decimal = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 })
 const duration = (minutes: number) => minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
 
 /** Riepilogo mostrato appena terminato l'allenamento: durata, serie, volume, record e confronto. */
-export function SessionSummaryDialog({ session, sessions, onClose, onTiming }: {
-  session: WorkoutSession; sessions: WorkoutSession[]; onClose: () => void; onTiming: (value: TimingCorrection | null) => void
+export function SessionSummaryDialog({ session, sessions, onClose }: {
+  session: WorkoutSession; sessions: WorkoutSession[]; onClose: () => void
 }) {
   const summary = sessionSummary(session, sessions)
   const { previous } = summary
@@ -38,7 +37,7 @@ export function SessionSummaryDialog({ session, sessions, onClose, onTiming }: {
         <div><dt>Serie</dt><dd>{summary.sets}<small>/{summary.requiredSets}</small></dd></div>
         <div><dt>Volume</dt><dd>{summary.volume > 0 ? <>{decimal.format(summary.volume)}<small> kg</small></> : '—'}</dd></div>
       </dl>
-      <SessionTiming session={session} onChange={onTiming} />
+      <SessionTiming session={session} />
       {records > 0 && <section className="session-summary-records" aria-labelledby="summary-records">
         <h3 id="summary-records"><Icon name="star" size={20} />{records === 1 ? 'Nuovo record personale' : `${records} nuovi record personali`}</h3>
         <ul>{summary.records.map(record => <li key={record.exercise.id}><span>{record.exercise.name}</span><strong>{formatResult(session.results[record.exercise.id]?.[record.index], record.exercise)}</strong></li>)}</ul>

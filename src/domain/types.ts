@@ -95,6 +95,7 @@ export interface WorkoutSession {
   timingStartedAt?: string
   /** Tempo trascorso fra avvio e chiusura sul dispositivo. Assente nello storico precedente. */
   elapsedSeconds?: number
+  /** Correzione salvata da un client precedente alla durata automatica. */
   timingCorrection?: TimingCorrection
   results: Record<string, SetResult[]>
   /** Occorrenza nella seduta → esercizio del catalogo registrato su un altro macchinario. */

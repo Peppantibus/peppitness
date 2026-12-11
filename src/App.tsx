@@ -41,7 +41,6 @@ import './features/cycle-report.css'
 import { SessionSummaryDialog } from './features/SessionSummary'
 import { Settings } from './features/Settings'
 import { BodyData } from './features/BodyData'
-import type { TimingCorrection } from './domain/session-timing'
 import { ExerciseDetail, SessionView } from './features/Workout'
 import { forgetSessionOrder } from './persistence/session-order'
 import { WorkoutReplacement } from './features/WorkoutReplacement'
@@ -240,7 +239,6 @@ export function App() {
   }
   const updateResult = (session: string) => (exerciseId: string, index: number, result: SetResult) => diary.store.updateSet(session, exerciseId, index, result)
   const updateNote = (session: string) => (note: string) => diary.store.setSessionNote(session, note)
-  const updateTiming = (session: string) => (value: TimingCorrection | null) => diary.store.setTimingCorrection(session, value)
   // Seduta rimasta aperta: stessa chiusura di «Termina», con le serie compilate segnate solo su richiesta.
   const finishSession = (session: WorkoutSession, markFilled: boolean) => {
     if (markFilled) filledUnchecked(session).forEach(item => diary.store.updateSet(session.id, item.exerciseId, item.index, { ...item.result, completed: true }))
@@ -372,7 +370,6 @@ export function App() {
       onComplete={() => finishSession(activeSession, false)} />
       : <section className="panel empty-state"><h1>Nessun allenamento in corso</h1><p>Seleziona una seduta dalla scheda per iniziare.</p><a href="#/scheda" className="button primary">Vai alla scheda</a></section>)}
     {historySession && <SessionView key={historySession.id} session={historySession} sessions={view.sessions} historyBack={`#${historyRoute(page.historyTab)}`} onChange={updateResult(historySession.id)} onComplete={() => undefined} onEndCorrection={() => diary.store.discardIncomplete(historySession.id)} onNote={updateNote(historySession.id)}
-      onTiming={updateTiming(historySession.id)}
       onDifferentMachine={(id, checked) => diary.store.setDifferentMachine(historySession.id, id, checked)} onTrial={checked => diary.store.setTrial(historySession.id, checked)} syncSlot={syncIndicator} />}
     {!validRoute && <section className="panel empty-state"><h1>Questa pagina non è disponibile</h1><a className="button primary" href={`#/${section}`}>Torna al tuo spazio</a></section>}
     {meal && <Modal label={`${meal.name}, ${formatDate(date)}`} onClose={() => navigate('/dieta')}>
@@ -388,7 +385,7 @@ export function App() {
         <button type="button" className="button danger workout-cancel-confirm" onClick={() => { diary.store.discardSession(activeSession.id); setDiscardingSessionId(null); setAnnouncement('Allenamento annullato.') }}>Annulla</button></div>
     </Modal>}
     {activeSession && diary.state.phase === 'ready' && !discardingSessionId && <StaleSessionPrompt session={activeSession} today={today} onFinish={markFilled => finishSession(activeSession, markFilled)} onResume={() => navigate('/scheda/seduta')} />}
-    {summarySession && <SessionSummaryDialog session={summarySession} sessions={view.sessions} onTiming={updateTiming(summarySession.id)} onClose={() => setSummarySessionId(null)} />}
+    {summarySession && <SessionSummaryDialog session={summarySession} sessions={view.sessions} onClose={() => setSummarySessionId(null)} />}
     {diary.state.restTimer && <RestTimer timer={diary.state.restTimer} onChange={diary.store.setRestTimer} />}
     <div className="toast-stack">
       {toast && <Toast key={toast.id} toast={toast} onClose={() => setToast(current => current?.id === toast.id ? null : current)} />}

@@ -563,11 +563,6 @@ export class DiaryStore {
     this.enqueue({ type: 'body-measurement', opId: crypto.randomUUID(), measurement })
     return true
   }
-  setTimingCorrection = (sessionId: string, correction: TimingCorrection | null) => {
-    const session = this.view.sessions.find(item => item.id === sessionId)
-    if (!session?.completedAt || sameTimingCorrection(session.timingCorrection, correction)) return
-    this.enqueue({ type: 'timing', opId: crypto.randomUUID(), sessionId, correction })
-  }
   discardSession = (sessionId: string) => {
     const session = this.view.sessions.find(item => item.id === sessionId)
     if (!session || session.completedAt) return
@@ -883,6 +878,7 @@ export class DiaryStore {
         return
       }
       case 'timing': {
+        // Completa gli invii rimasti in coda dai client con correzione della durata.
         if (known === undefined) throw new DiaryFailure('unavailable')
         const values = { weights_seconds_override: op.correction?.weightsSeconds ?? null,
           cardio_seconds_override: op.correction?.cardioSeconds ?? null, cardio_overlap: op.correction?.cardioOverlap ?? null }

@@ -3,6 +3,7 @@ import { completedCardioSeconds, STALE_SESSION_MS } from './workout.ts'
 import type { WorkoutSession } from './types.ts'
 
 export type CardioOverlap = 'included' | 'excluded'
+/** Vecchio formato: decodifica l'archivio e le operazioni già in coda. */
 export interface TimingCorrection {
   weightsSeconds: number | null
   cardioSeconds: number | null
@@ -10,7 +11,7 @@ export interface TimingCorrection {
 }
 
 export type SessionDuration =
-  | { seconds: number; source: 'observed' | 'corrected' }
+  | { seconds: number; source: 'observed' }
   | { seconds: null; source: 'unknown' }
 
 const unknown: SessionDuration = { seconds: null, source: 'unknown' }
@@ -28,34 +29,20 @@ export function measuredElapsedSeconds(session: WorkoutSession, end: number) {
   return end >= start && validDurationSeconds(seconds) ? seconds : null
 }
 
-/** Una chiusura tardiva conserva il tempo rilevato, ma richiede i minuti effettivi. */
-export const canUseElapsed = (seconds: number | null | undefined): seconds is number =>
+/** L'intervallo di una seduta rimasta aperta a lungo è solo tempo trascorso. */
+const canUseElapsed = (seconds: number | null): seconds is number =>
   seconds != null && seconds * 1000 < STALE_SESSION_MS
 
 export function sessionTiming(session: WorkoutSession) {
   const observedCardioSeconds = completedCardioSeconds(session)
   const observedElapsedSeconds = session.elapsedSeconds ?? null
-  const correction = session.timingCorrection
-  // Le serie cardio completate appartengono alla seduta. I minuti aggiunti
-  // soltanto come correzione non indicano da soli se il cardio era incluso.
-  const defaultCardioOverlap = observedCardioSeconds === null ? null : 'included'
-  const cardioOverlap = correction?.cardioOverlap ?? defaultCardioOverlap
-  const cardio: SessionDuration = correction?.cardioSeconds != null ? { seconds: correction.cardioSeconds, source: 'corrected' }
-    : observedCardioSeconds !== null ? { seconds: observedCardioSeconds, source: 'observed' } : unknown
+  const cardio: SessionDuration = observedCardioSeconds === null ? unknown : { seconds: observedCardioSeconds, source: 'observed' }
   const hasWeights = session.day.exercises.some(exercise =>
     !isTimedCardio(exercise) && session.results[exercise.id]?.some(set => set.completed))
-  let weights: SessionDuration = unknown
-  if (correction?.weightsSeconds != null) {
-    weights = { seconds: correction.weightsSeconds, source: 'corrected' }
-  } else if (hasWeights && canUseElapsed(observedElapsedSeconds)) {
-    if (cardioOverlap === 'included' && cardio.seconds !== null && cardio.seconds < observedElapsedSeconds) {
-      const source = correction?.cardioOverlap === 'included' || cardio.source === 'corrected' ? 'corrected' : 'observed'
-      weights = { seconds: observedElapsedSeconds - cardio.seconds, source }
-    } else if (cardioOverlap === 'excluded') {
-      weights = { seconds: observedElapsedSeconds, source: 'corrected' }
-    } else if (cardio.seconds === null && cardioOverlap === null) {
-      weights = { seconds: observedElapsedSeconds, source: 'observed' }
-    }
-  }
-  return { observedElapsedSeconds, observedCardioSeconds, cardioOverlap, defaultCardioOverlap, weights, cardio }
+  const cardioCoversElapsed = hasWeights && observedElapsedSeconds !== null && observedCardioSeconds !== null
+    && observedCardioSeconds >= observedElapsedSeconds
+  const weights: SessionDuration = hasWeights && canUseElapsed(observedElapsedSeconds) && !cardioCoversElapsed
+    ? { seconds: observedElapsedSeconds - (observedCardioSeconds ?? 0), source: 'observed' } : unknown
+  const cardioOverlap = observedCardioSeconds === null ? null : 'included'
+  return { observedElapsedSeconds, observedCardioSeconds, cardioOverlap, weights, cardio, cardioCoversElapsed }
 }

@@ -156,26 +156,18 @@ try {
   const active = (await readDiary(fixture.a)).data.sessions[0]
   await tab.evaluate(`window.workoutClock=${Date.parse(active.timingStartedAt) + 66 * 60_000};document.querySelector('.session-finish').click()`)
   await tab.until(`!!document.querySelector('.session-summary')`); await synced()
-  check(await tab.evaluate(`document.querySelector('.session-timing > p').textContent==='Pesi 50 min · Cardio 16 min'`), '66 minuti totali con 16 di tapis registrati danno 50 minuti di pesi senza conferma')
-  await tab.click('dialog .session-timing summary')
-  await tab.until(`!!document.querySelector('dialog .session-timing select')`)
-  check(await tab.evaluate(`document.querySelector('dialog .session-timing select').value==='included'`), 'Nel riepilogo il cardio registrato risulta incluso automaticamente')
-  await layout('correggi-durata')
-  await tab.evaluate(`(()=>{const select=document.querySelector('dialog .session-timing select');select.value='excluded';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await clickText('dialog button', 'Salva durata'); await synced()
-  const excluded = sessionTiming((await readDiary(fixture.a)).data.sessions[0])
-  check(excluded.cardioOverlap === 'excluded' && excluded.weights.seconds === 3960 && excluded.weights.source === 'corrected', 'La scelta esplicita di cardio a parte conserva tutto il tempo pesi')
-  await tab.click('dialog .session-timing summary')
-  await tab.until(`document.querySelector('dialog .session-timing select')?.value==='excluded'`)
-  await tab.evaluate(`(()=>{const select=document.querySelector('dialog .session-timing select');select.value='included';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await clickText('dialog button', 'Salva durata'); await synced()
+  check(await tab.evaluate(`document.querySelector('.session-timing > p').textContent==='Pesi 50 min · Cardio 16 min' &&
+    !document.querySelector('dialog .session-timing :is(input, select, button, details)')`), '66 minuti totali con 16 di tapis registrati danno 50 minuti di pesi senza campi da compilare')
+  await layout('durata-automatica')
   const hybrid = sessionTiming((await readDiary(fixture.a)).data.sessions[0])
   check(hybrid.observedElapsedSeconds === 3960 && hybrid.weights.seconds === 3000 && hybrid.weights.source === 'observed'
-    && hybrid.cardio.seconds === 960 && hybrid.cardio.source === 'observed', 'Il ritorno al comportamento automatico rimuove la correzione esplicita')
+    && hybrid.cardio.seconds === 960 && hybrid.cardio.source === 'observed', 'Rilettura dei tempi osservati della seduta mista')
   await clickText('dialog button', 'Fatto'); await tab.until(`location.hash === '#/scheda/storico/liberi' && !!document.querySelector('.workout-history-session-list a')`)
   check(await tab.evaluate(`document.querySelector('.workout-history-session-list a').textContent.includes('Allenamento libero') && document.querySelector('.workout-history-session-list a').textContent.includes('16 min cardio')`), 'Storico identifica allenamento libero e durata cardio')
   await tab.click('.workout-history-session-list a'); await tab.until(`!!document.querySelector('.session-status.finished')`)
-  check(await tab.evaluate(`document.querySelectorAll('.set-panel').length===2 && !document.querySelector('.session-add-button') && document.body.textContent.includes('Cardio libero sul tapis') && document.querySelector('.session-timing').textContent.includes('Pesi 50 min')`), 'Storico riletto con esercizi, durata dei pesi, risultati e nota')
+  check(await tab.evaluate(`document.querySelectorAll('.set-panel').length===2 && !document.querySelector('.session-add-button') &&
+    document.body.textContent.includes('Cardio libero sul tapis') && document.querySelector('.session-timing').textContent.includes('Pesi 50 min') &&
+    !document.querySelector('.session-timing :is(input, select, button, details)')`), 'Storico riletto con esercizi, risultati, nota e durata automatica')
   await tab.evaluate(`delete window.workoutClock`)
   await route('/scheda'); await tab.until(`!!document.querySelector('.week-strip')`)
   check(await tab.evaluate(`document.querySelectorAll('.week-day')[1].getAttribute('aria-label').includes('allenamento libero completato') && !!document.querySelectorAll('.week-day')[0].querySelector('.is-planned')`), 'Calendario: libera completata martedì e lunedì ancora previsto')
@@ -192,11 +184,14 @@ try {
   const sessions = (await fixture.a.client.from('workout_sessions').select('*').setHeader('X-Peppitness-Diary', 'free-v1')).data
   check(sessions.length===1 && sessions[0].status==='completed' && sessions[0].session_kind==='free', 'Eliminare una libera vuota conserva quella completata')
 
-  // Registra i pesi e chiudi prima del cardio. Il tapis viene aggiunto dal dettaglio storico.
-  await route('/scheda'); await tab.until(`!!document.querySelector('.week-day:nth-child(2)')`)
-  await tab.click('.week-day:nth-child(2)'); await tab.until(`!!document.querySelector('.rest-day-options summary')`)
-  await tab.click('.rest-day-options summary'); await tab.click('.free-workout-choice'); await tab.click('.free-workout-start')
-  await tab.until(`!!document.querySelector('.session-add-button')`)
+  // Registra e termina i pesi, poi registra il tapis in una nuova seduta.
+  const startTuesdayFree = async () => {
+    await route('/scheda'); await tab.until(`!!document.querySelector('.week-day:nth-child(2)')`)
+    await tab.click('.week-day:nth-child(2)'); await tab.until(`!!document.querySelector('.rest-day-options summary')`)
+    await tab.click('.rest-day-options summary'); await tab.click('.free-workout-choice'); await tab.click('.free-workout-start')
+    await tab.until(`!!document.querySelector('.session-add-button')`)
+  }
+  await startTuesdayFree()
   await choose('Spinta con manubri')
   await input('input[aria-label="Serie"]', '1'); await input('input[aria-label="Ripetizioni minime"]', '8'); await input('input[aria-label="Ripetizioni massime"]', '8')
   await clickText('dialog button', 'Conferma aggiunta'); await tab.until(`!!document.querySelector('.set-panel')`)
@@ -206,16 +201,21 @@ try {
   await tab.evaluate(`window.workoutClock=${Date.parse(weightsSession.timingStartedAt) + 50 * 60_000};document.querySelector('.session-finish').click()`)
   await tab.until(`!!document.querySelector('.session-summary')`); await synced()
   check(await tab.evaluate(`document.querySelector('.session-timing > p').textContent==='Pesi 50 min'`), 'Chiusura a 50 minuti prima del tapis conserva il tempo pesi osservato')
-  await clickText('dialog a', 'Vedi le serie')
-  await tab.until(`!!document.querySelector('.session-status.finished')`)
-  await tab.click('.session-timing summary')
-  await tab.until(`!!document.querySelector('.session-timing select')`)
-  await input('.session-timing label:last-child input', '16')
-  await tab.evaluate(`(()=>{const select=document.querySelector('.session-timing select');select.value='excluded';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await clickText('.session-timing button', 'Salva durata'); await synced()
-  const separate = sessionTiming((await readDiary(fixture.a)).data.sessions.find(session => session.id === weightsSession.id))
-  check(separate.observedElapsedSeconds === 3000 && separate.weights.seconds === 3000 && separate.cardio.seconds === 960
-    && separate.cardio.source === 'corrected', 'Cardio separato aggiunto dallo storico senza sottrarlo ai 50 minuti dei pesi')
+  await clickText('dialog button', 'Fatto')
+  await startTuesdayFree()
+  await choose('Tapis roulant')
+  await input('input[aria-label="Minuti svolti"]', '16')
+  await clickText('dialog button', 'Aggiungi e registra'); await synced()
+  const cardioSession = (await readDiary(fixture.a)).data.sessions.find(session => !session.completedAt)
+  await tab.evaluate(`window.workoutClock=${Date.parse(cardioSession.timingStartedAt) + 16 * 60_000};document.querySelector('.session-finish').click()`)
+  await tab.until(`!!document.querySelector('.session-summary')`); await synced()
+  check(await tab.evaluate(`document.querySelector('.session-timing > p').textContent==='Cardio 16 min'`), 'Una seduta solo tapis mostra i minuti cardio registrati')
+  await clickText('dialog button', 'Fatto')
+  const finished = (await readDiary(fixture.a)).data.sessions
+  const separateWeights = sessionTiming(finished.find(session => session.id === weightsSession.id))
+  const separateCardio = sessionTiming(finished.find(session => session.id === cardioSession.id))
+  check(separateWeights.weights.seconds === 3000 && separateWeights.cardio.seconds === null
+    && separateCardio.cardio.seconds === 960 && separateCardio.weights.seconds === null, 'Cardio in una nuova seduta non riduce i 50 minuti dei pesi')
   await route('/impostazioni'); await tab.until(`!!document.querySelector('.account-panel')`)
   await clickText('.account-panel button', 'Esci')
   const owner = JSON.stringify(fixture.a.owner)
