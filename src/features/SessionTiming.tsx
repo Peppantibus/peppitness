@@ -13,7 +13,8 @@ function TimingForm({ session, onSave }: { session: WorkoutSession; onSave: (val
   const [cardio, setCardio] = useState(saved?.cardioSeconds == null ? '' : minutesFormat.format(saved.cardioSeconds / 60))
   const [overlap, setOverlap] = useState<CardioOverlap | ''>(saved?.cardioOverlap ?? '')
   const [error, setError] = useState('')
-  const { observedCardioSeconds, observedElapsedSeconds } = sessionTiming(session)
+  const { observedCardioSeconds, observedElapsedSeconds, defaultCardioOverlap } = sessionTiming(session)
+  const effectiveOverlap = overlap || defaultCardioOverlap || ''
   const useElapsed = canUseElapsed(observedElapsedSeconds)
   const readMinutes = (value: string) => {
     const minutes = parseNonNegativeNumber(value)
@@ -27,15 +28,20 @@ function TimingForm({ session, onSave }: { session: WorkoutSession; onSave: (val
     try {
       const weightsSeconds = readMinutes(weights), cardioSeconds = readMinutes(cardio)
       const actualCardio = cardioSeconds ?? observedCardioSeconds
-      if (overlap === 'included' && useElapsed && weightsSeconds === null && actualCardio !== null && actualCardio >= observedElapsedSeconds)
+      if (effectiveOverlap === 'included' && useElapsed && weightsSeconds === null && actualCardio !== null && actualCardio >= observedElapsedSeconds)
         throw new Error('Per questa durata del cardio, indica i minuti di pesi effettivi.')
       onSave(weightsSeconds === null && cardioSeconds === null && !overlap ? null : { weightsSeconds, cardioSeconds, cardioOverlap: overlap || null })
     } catch (failure) { setError((failure as Error).message) }
   }}>
     <fieldset>
       {useElapsed && <label>Il tempo in app comprendeva il cardio?
-        <select value={overlap} onChange={event => setOverlap(event.target.value as CardioOverlap | '')}>
-          <option value="">Non indicato</option><option value="included">Sì, era incluso</option><option value="excluded">No, era a parte</option>
+        <select value={effectiveOverlap} onChange={event => {
+          const value = event.target.value as CardioOverlap | ''
+          setOverlap(value === defaultCardioOverlap ? '' : value)
+        }}>
+          {!defaultCardioOverlap && <option value="">Non indicato</option>}
+          <option value="included">{defaultCardioOverlap && !overlap ? 'Sì, incluso automaticamente' : 'Sì, era incluso'}</option>
+          <option value="excluded">No, era a parte</option>
         </select>
       </label>}
       <label>Minuti di pesi effettivi<input inputMode="decimal" maxLength={14} value={weights} onChange={event => setWeights(event.target.value)} /></label>

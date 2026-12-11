@@ -44,14 +44,16 @@ const session: WorkoutSession = {
     treadmill: [{ load: '', amount: '960', completed: true }] },
 }
 
-test('66 minuti rilevati e 16 cardio osservati: sottrai soltanto con conferma', () => {
+test('66 minuti rilevati e 16 di cardio registrato nella seduta danno 50 minuti di pesi automaticamente', () => {
   const hybrid = { ...session, elapsedSeconds: 3960 }
   assert.deepEqual(sessionTiming(hybrid), {
-    observedElapsedSeconds: 3960, observedCardioSeconds: 960, cardioOverlap: null,
-    weights: { seconds: null, source: 'unknown' }, cardio: { seconds: 960, source: 'observed' },
+    observedElapsedSeconds: 3960, observedCardioSeconds: 960, cardioOverlap: 'included', defaultCardioOverlap: 'included',
+    weights: { seconds: 3000, source: 'observed' }, cardio: { seconds: 960, source: 'observed' },
   })
   const corrected = { ...hybrid, timingCorrection: { weightsSeconds: null, cardioSeconds: null, cardioOverlap: 'included' as const } }
   assert.deepEqual(sessionTiming(corrected).weights, { seconds: 3000, source: 'corrected' })
+  const correctedCardio = { ...hybrid, timingCorrection: { weightsSeconds: null, cardioSeconds: 1200, cardioOverlap: null } }
+  assert.deepEqual(sessionTiming(correctedCardio).weights, { seconds: 2760, source: 'corrected' })
 })
 
 test('pesi chiusi dopo 50 minuti, tapis di 16 minuti a parte', () => {
@@ -64,6 +66,18 @@ test('pesi chiusi dopo 50 minuti, tapis di 16 minuti a parte', () => {
   const manual = { ...weightsOnly, timingCorrection: { weightsSeconds: null, cardioSeconds: 960, cardioOverlap: 'excluded' as const } }
   assert.deepEqual(sessionTiming(manual).cardio, { seconds: 960, source: 'corrected' })
   assert.equal(sessionTiming(manual).weights.seconds, 3000)
+})
+
+test('cardio previsto, solo aggiunto in correzione o più lungo della seduta mantiene distinte le durate', () => {
+  const skipped = { ...session, elapsedSeconds: 3000, results: { ...session.results, treadmill: [{ load: '', amount: '960', completed: false }] } }
+  assert.equal(sessionTiming(skipped).defaultCardioOverlap, null)
+  assert.deepEqual(sessionTiming(skipped).weights, { seconds: 3000, source: 'observed' })
+  const manual = { ...skipped, timingCorrection: { weightsSeconds: null, cardioSeconds: 960, cardioOverlap: null } }
+  assert.equal(sessionTiming(manual).cardioOverlap, null)
+  assert.deepEqual(sessionTiming(manual).weights, { seconds: null, source: 'unknown' })
+  const inconsistent = { ...session, elapsedSeconds: 900 }
+  assert.deepEqual(sessionTiming(inconsistent).weights, { seconds: null, source: 'unknown' })
+  assert.deepEqual(sessionTiming(inconsistent).cardio, { seconds: 960, source: 'observed' })
 })
 
 test('storico senza metadati e chiusura dimenticata: durata effettiva sconosciuta fino alla correzione', () => {

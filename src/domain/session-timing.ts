@@ -36,7 +36,10 @@ export function sessionTiming(session: WorkoutSession) {
   const observedCardioSeconds = completedCardioSeconds(session)
   const observedElapsedSeconds = session.elapsedSeconds ?? null
   const correction = session.timingCorrection
-  const cardioOverlap = correction?.cardioOverlap ?? null
+  // Le serie cardio completate appartengono alla seduta. I minuti aggiunti
+  // soltanto come correzione non indicano da soli se il cardio era incluso.
+  const defaultCardioOverlap = observedCardioSeconds === null ? null : 'included'
+  const cardioOverlap = correction?.cardioOverlap ?? defaultCardioOverlap
   const cardio: SessionDuration = correction?.cardioSeconds != null ? { seconds: correction.cardioSeconds, source: 'corrected' }
     : observedCardioSeconds !== null ? { seconds: observedCardioSeconds, source: 'observed' } : unknown
   const hasWeights = session.day.exercises.some(exercise =>
@@ -46,12 +49,13 @@ export function sessionTiming(session: WorkoutSession) {
     weights = { seconds: correction.weightsSeconds, source: 'corrected' }
   } else if (hasWeights && canUseElapsed(observedElapsedSeconds)) {
     if (cardioOverlap === 'included' && cardio.seconds !== null && cardio.seconds < observedElapsedSeconds) {
-      weights = { seconds: observedElapsedSeconds - cardio.seconds, source: 'corrected' }
+      const source = correction?.cardioOverlap === 'included' || cardio.source === 'corrected' ? 'corrected' : 'observed'
+      weights = { seconds: observedElapsedSeconds - cardio.seconds, source }
     } else if (cardioOverlap === 'excluded') {
       weights = { seconds: observedElapsedSeconds, source: 'corrected' }
     } else if (cardio.seconds === null && cardioOverlap === null) {
       weights = { seconds: observedElapsedSeconds, source: 'observed' }
     }
   }
-  return { observedElapsedSeconds, observedCardioSeconds, cardioOverlap, weights, cardio }
+  return { observedElapsedSeconds, observedCardioSeconds, cardioOverlap, defaultCardioOverlap, weights, cardio }
 }
