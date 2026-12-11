@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { Segmented } from '../components/Segmented'
 import { SubpageHeader } from '../components/SubpageHeader'
 import { readThemePreference, saveThemePreference } from '../theme'
@@ -9,12 +10,13 @@ import { Account } from '../auth/Account'
 import { weekdayLabels } from '../domain/settings'
 import type { SettingsState, SettingsStore } from '../persistence/settings-store'
 
-export function Settings({ hasUnsavedData, catalogBusy = false, onSignedOut, store, state, dirty, backSection = 'dieta', weeklyProgram = false }: {
+export function Settings({ hasUnsavedData, catalogBusy = false, onSignedOut, store, state, dirty, bodyData, backSection = 'dieta', weeklyProgram = false }: {
   /** Sezione da cui si è arrivati: il ritorno porta lì. */
   backSection?: 'dieta' | 'scheda'
   /** Con un programma settimanale seguito i giorni di allenamento vengono dal programma. */
   weeklyProgram?: boolean
   hasUnsavedData: boolean; catalogBusy?: boolean; onSignedOut?: () => void; store: SettingsStore | null; state: SettingsState; dirty: boolean
+  bodyData?: ReactNode
 }) {
   const busy = ['loading', 'saving', 'checking'].includes(state.phase)
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference)
@@ -23,6 +25,7 @@ export function Settings({ hasUnsavedData, catalogBusy = false, onSignedOut, sto
   const chooseAlert = (name: keyof AlertPreferences) => (value: 'on' | 'off') => { saveAlertPreference(name, value === 'on'); setAlerts({ ...alerts, [name]: value === 'on' }) }
   return <><SubpageHeader back={`#/${backSection}`} backLabel={backSection === 'scheda' ? 'Torna alla scheda' : 'Torna alla dieta'} title="Impostazioni" />
     <div className="settings-stack">
+      {bodyData}
       <section className="panel settings-panel preferences-panel" aria-labelledby="preferences-title">
         <h2 id="preferences-title">Preferenze</h2>
         {!store && <p className="field-help">Accedi per salvare le preferenze nel tuo account.</p>}

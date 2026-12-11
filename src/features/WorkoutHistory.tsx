@@ -12,7 +12,7 @@ import type { ProgramCycle, ProgramRoot } from '../domain/programs'
 import type { WorkoutSession } from '../domain/types'
 import { historyRoute, historySessionGroups, historySessionHref, workoutHistory } from '../domain/workout-history'
 import type { HistoryTab } from '../domain/workout-history'
-import { completedCardioMinutes } from '../domain/workout'
+import { sessionTiming } from '../domain/session-timing'
 import './workout-history.css'
 
 type HistoryCycle = ReturnType<typeof workoutHistory>['past'][number]
@@ -36,7 +36,7 @@ function SessionLinks({ sessions, tab }: { sessions: WorkoutSession[]; tab: Hist
   return <ul className="workout-history-session-list">
     {sessions.map(session => {
       const sets = Object.values(session.results).flat().filter(set => set.completed).length
-      const cardio = session.kind === 'free' ? completedCardioMinutes(session) : 0
+      const cardio = (sessionTiming(session).cardio.seconds ?? 0) / 60
       return <li key={session.id}><a href={historySessionHref(tab, session.id)}>
         <span><strong>{session.day.title}</strong><small>{formatDate(session.date)} · {cardio > 0 && sets === 0 ? `${minutesText.format(cardio)} min cardio`
           : <>{countText(sets, 'serie completata', 'serie completate')}{cardio > 0 && ` · ${minutesText.format(cardio)} min cardio`}</>}</small></span>

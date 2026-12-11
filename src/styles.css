@@ -1000,6 +1000,14 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .session-summary-compare { display: flex; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--color-text-muted); }
 .session-summary-compare.is-up { color: var(--success-fg); font-weight: var(--weight-semibold); }
 .session-summary .program-actions { justify-content: center; width: 100%; margin-top: var(--space-2); }
+.session-timing { width: 100%; font-size: var(--text-sm); text-align: left; }
+.session-timing > p { margin: 0 0 var(--space-2); }
+.session-timing summary, .body-data > summary { cursor: pointer; }
+.session-timing .preferences-form { margin-top: var(--space-2); }
+.body-data .preferences-form > button, .body-data h3 { margin-top: var(--space-4); }
+.body-measurements { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+.body-measurements li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
+.body-measurements li div { display: grid; }
 .record-list { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
 .record-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon name value" "icon name date"; align-items: center; gap: 0 var(--space-3); padding: var(--space-3) var(--space-4); }
 .record-list li + li { border-top: 1px solid var(--color-border); }

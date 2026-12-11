@@ -10,9 +10,13 @@ import { applyExerciseChange, changeAt } from './exercise-changes.ts'
 import type { ExerciseChange } from './exercise-changes.ts'
 import { editSessionExercises } from './session-exercises.ts'
 import type { SessionEdit } from './session-exercises.ts'
+import type { BodyMeasurement, BodyProfile } from './body-data.ts'
+import type { TimingCorrection } from './session-timing.ts'
 
 /** Stato del diario mostrato dalle schermate: sedute, pasti e tipo di giornata. */
 export interface DiaryData {
+  bodyProfile?: BodyProfile
+  bodyMeasurements?: BodyMeasurement[]
   cycleRecaps?: Record<string, CycleRecap>
   interruptedCycles?: string[]
   swaps?: DaySwap[]
@@ -96,6 +100,9 @@ export function setValues(result: SetResult, mode: ExercisePrescription['mode'])
 
 /** Operazioni del diario: applicate subito alla vista locale e poi inviate in ordine. */
 export type DiaryOp =
+  | { type: 'body-profile'; opId: string; profile: BodyProfile }
+  | { type: 'body-measurement'; opId: string; measurement: BodyMeasurement }
+  | { type: 'timing'; opId: string; sessionId: string; correction: TimingCorrection | null }
   | { type: 'archive-cycle'; opId: string; recap: CycleRecap }
   | { type: 'view-cycle'; opId: string; recapKey: string }
   | { type: 'swap'; opId: string; swap: DaySwap }
@@ -105,7 +112,7 @@ export type DiaryOp =
   | { type: 'undo-change'; opId: string; sessionId: string; changeId: string }
   | { type: 'start'; opId: string; session: WorkoutSession; planId: string | null; versionId: string | null; timeZone: string; expectedSchedule?: ScheduleExpectation }
   | { type: 'set'; opId: string; sessionId: string; prescriptionId: string; index: number; result: SetResult; exerciseId?: string; changeId?: string | null }
-  | { type: 'complete'; opId: string; sessionId: string; at: string }
+  | { type: 'complete'; opId: string; sessionId: string; at: string; elapsedSeconds?: number }
   | { type: 'discard'; opId: string; sessionId: string }
   | { type: 'note'; opId: string; sessionId: string; note: string }
   | { type: 'different-machine'; opId: string; sessionId: string; prescriptionId: string; exerciseId: string; checked: boolean }
@@ -116,6 +123,8 @@ export type DiaryOp =
 /** Chiave della riga server interessata: operazioni con la stessa chiave si uniscono. */
 export function opKey(op: DiaryOp): string {
   switch (op.type) {
+    case 'body-profile': return 'body-profile'
+    case 'body-measurement': return `body-measurement:${op.measurement.id}`
     case 'archive-cycle': return `cycle-recap:${op.recap.key}`
     case 'view-cycle': return `cycle-view:${op.recapKey}`
     case 'swap': case 'undo-swap': return `swap:${op.opId}`
@@ -123,7 +132,7 @@ export function opKey(op: DiaryOp): string {
     case 'change': return `change:${op.change.id}`
     case 'undo-change': return `change:${op.changeId}`
     // La nota sta sulla riga della seduta: stessa revisione di avvio e completamento.
-    case 'start': case 'complete': case 'discard': case 'note': case 'different-machine': case 'trial': return `session:${op.type === 'start' ? op.session.id : op.sessionId}`
+    case 'start': case 'complete': case 'discard': case 'note': case 'different-machine': case 'trial': case 'timing': return `session:${op.type === 'start' ? op.session.id : op.sessionId}`
     case 'set': return `set:${op.sessionId}:${op.prescriptionId}:${op.index}`
     case 'meal': return `meal:${op.date}:${op.meal.id}`
     case 'day': return `day:${op.date}`
@@ -132,6 +141,13 @@ export function opKey(op: DiaryOp): string {
 
 export function applyOp(data: DiaryData, op: DiaryOp): DiaryData {
   switch (op.type) {
+    case 'body-profile':
+      return { ...data, bodyProfile: { ...op.profile } }
+    case 'body-measurement':
+      return { ...data, bodyMeasurements: [...(data.bodyMeasurements ?? []).filter(item => item.id !== op.measurement.id), { ...op.measurement }] }
+    case 'timing':
+      return { ...data, sessions: data.sessions.map(session => session.id === op.sessionId && session.completedAt
+        ? { ...session, timingCorrection: op.correction ?? undefined } : session) }
     case 'archive-cycle':
       return data.cycleRecaps?.[op.recap.key] ? data : { ...data, cycleRecaps: { ...data.cycleRecaps, [op.recap.key]: op.recap } }
     case 'view-cycle': {
@@ -161,7 +177,8 @@ export function applyOp(data: DiaryData, op: DiaryOp): DiaryData {
         return { ...session, results: { ...session.results, [op.prescriptionId]: current.map((set, i) => i === op.index ? { ...op.result } : set) } }
       }) }
     case 'complete':
-      return { ...data, sessions: data.sessions.map(session => session.id === op.sessionId && !session.completedAt ? { ...session, completedAt: op.at } : session) }
+      return { ...data, sessions: data.sessions.map(session => session.id === op.sessionId && !session.completedAt
+        ? { ...session, completedAt: op.at, elapsedSeconds: op.elapsedSeconds } : session) }
     case 'discard':
       return { ...data, changes: data.changes?.filter(change => change.sessionId !== op.sessionId), sessions: data.sessions.filter(session => session.id !== op.sessionId || Boolean(session.completedAt)) }
     case 'note':

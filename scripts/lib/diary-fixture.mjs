@@ -1,6 +1,8 @@
 // Modello HTTP sintetico di diario, piani seguiti e piani alimentari per i test frontend.
 // Riproduce revisioni, unicità e proprietario come il database, non verifica RLS/transazioni reali.
 const keys = {
+  body_profiles: ['owner_id'],
+  body_measurements: ['id'],
   workout_cycle_recaps: ['owner_id', 'recap_key'],
   workout_cycle_interruptions: ['owner_id', 'plan_id', 'cycle_start', 'cycle_weeks'],
   workout_day_swaps: ['id'],
@@ -13,6 +15,8 @@ const keys = {
   diary_days: ['diary_date'],
 }
 const insertable = {
+  body_profiles: ['height_cm', 'birth_date'],
+  body_measurements: ['id', 'measured_on', 'recorded_at', 'weight_kg', 'body_fat_percent'],
   active_plans: ['workout_plan_id', 'meal_plan_id'],
   meal_plans: ['id', 'name', 'document'],
   workout_set_logs: ['session_id', 'prescription_id', 'exercise_id', 'change_id', 'set_index', 'load', 'amount', 'completed'],
@@ -20,14 +24,16 @@ const insertable = {
   diary_days: ['diary_date', 'day_type'],
 }
 const updatable = {
+  body_profiles: ['height_cm', 'birth_date', 'revision'],
+  body_measurements: ['measured_on', 'weight_kg', 'body_fat_percent', 'revision'],
   active_plans: ['workout_plan_id', 'meal_plan_id', 'revision'],
   meal_plans: ['name', 'document', 'archived_at', 'revision'],
-  workout_sessions: ['status', 'note', 'different_machines', 'is_trial', 'revision'],
+  workout_sessions: ['status', 'note', 'different_machines', 'is_trial', 'elapsed_seconds', 'weights_seconds_override', 'cardio_seconds_override', 'cardio_overlap', 'revision'],
   workout_set_logs: ['load', 'amount', 'completed', 'exercise_id', 'change_id', 'revision'],
   meal_logs: ['status', 'note', 'revision'],
   diary_days: ['day_type', 'revision'],
 }
-export const diaryPaths = [...Object.keys(keys).map(table => `/rest/v1/${table}`), '/rest/v1/rpc/start_workout_session', '/rest/v1/rpc/activate_workout_version']
+export const diaryPaths = [...Object.keys(keys).map(table => `/rest/v1/${table}`), '/rest/v1/rpc/start_workout_session', '/rest/v1/rpc/start_timed_workout_session', '/rest/v1/rpc/activate_workout_version']
 
 function ownerOf(request) {
   const authorization = Object.entries(request.headers).find(([name]) => name.toLowerCase() === 'authorization')?.[1]
@@ -48,6 +54,8 @@ function matches(row, url) {
 
 export function diaryFixture(request, url, state) {
   state.diary ??= { active_plans: [], meal_plans: [], workout_sessions: [], workout_set_logs: [], meal_logs: [], diary_days: [] }
+  state.diary.body_profiles ??= []
+  state.diary.body_measurements ??= []
   state.diary.workout_day_swaps ??= []
   state.diary.workout_changes ??= []
   state.diary.workout_cycle_recaps ??= []
@@ -60,7 +68,7 @@ export function diaryFixture(request, url, state) {
   if (url.pathname.includes('/rpc/')) {
     const body = JSON.parse(request.postData ?? '{}')
     state.diaryWrites.push({ method: table, body })
-    if (table === 'start_workout_session') {
+    if (table === 'start_workout_session' || table === 'start_timed_workout_session') {
       const existing = state.diary.workout_sessions.find(row => row.id === body.p_session_id)
       if (existing) return existing.owner_id === owner ? { status: 200, data: existing } : { status: 403, data: { code: '42501' } }
       const version = state.programTables?.workout_plan_versions.find(row => row.id === body.p_version_id && row.owner_id === owner)
@@ -77,7 +85,7 @@ export function diaryFixture(request, url, state) {
       }))
       const row = { id: body.p_session_id, owner_id: owner, plan_id: version.plan_id, version_id: version.id, day_id: day.id, diary_date: body.p_diary_date, time_zone: body.p_time_zone,
         day_snapshot: { label: day.label, title: day.title, note: day.note ?? '', plan_title: version.title, version_number: version.version_number, exercises },
-        status: 'active', started_at: new Date().toISOString(), completed_at: null, revision: 1 }
+        status: 'active', started_at: new Date().toISOString(), timing_started_at: body.p_started_at ?? null, completed_at: null, revision: 1 }
       state.diary.workout_sessions.push(row)
       if (state.loseStart) { state.loseStart = false; return { failure: 'ConnectionClosed' } }
       return { status: 200, data: row }
