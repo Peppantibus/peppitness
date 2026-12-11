@@ -72,14 +72,28 @@ try {
     await tab.until(`!!document.querySelector('[aria-labelledby="body-data-title"] input')`)
   }
   const bodyPanel = '[aria-labelledby="body-data-title"]'
-  const measurementForm = `${bodyPanel} form:nth-of-type(2)`
+  const measurementForm = '.body-measurement-form'
   await route('/impostazioni'); await openBodyData()
   check(await tab.evaluate(`[...document.querySelectorAll('${bodyPanel} input')].every(input=>input.value==='') && !document.querySelector('.body-measurements')`), 'Profilo personale vuoto e facoltativo')
+  const birthTrigger = '.body-profile-form .body-date-trigger'
+  await tab.click(birthTrigger)
+  await tab.until(`!!document.querySelector('dialog .body-date-calendar')`)
+  check(await tab.evaluate(`!!document.querySelector('dialog .body-date-days button:disabled')`), 'Il calendario rende indisponibili le date future')
+  await tab.key('Escape', 'Escape', 27)
+  check(await tab.evaluate(`document.activeElement.matches('${birthTrigger}') && !document.querySelector('dialog[open]')`), 'Escape chiude il calendario e restituisce il focus')
   await input(`${bodyPanel} input[inputmode="decimal"]`, '176,5')
-  await input(`${bodyPanel} input[autocomplete="bday"]`, '1990-04-04')
+  await tab.click(birthTrigger)
+  await input('dialog .body-date-controls input', '1990')
+  await tab.evaluate(`(()=>{const select=document.querySelector('dialog .body-date-controls select');select.value='4';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+  await layout('calendario-nascita')
+  await tab.click('dialog .body-date-days button[aria-label="mercoledì 4 aprile 1990"]')
+  check(await tab.evaluate(`document.querySelector('${birthTrigger}').textContent.trim()==='04/04/1990'`), 'Data di nascita selezionata tramite anno, mese e giorno')
   await clickText(`${bodyPanel} button`, 'Salva dati'); await synced()
   await offline()
-  await clickText(`${bodyPanel} button`, 'Aggiungi misurazione')
+  await tab.click(`${bodyPanel} [aria-label="Aggiungi misurazione"]`)
+  await tab.click(`${measurementForm} .body-date-trigger`)
+  await tab.until(`!!document.querySelector('dialog .body-date-calendar')`)
+  await clickText('dialog button', 'Oggi')
   await input(`${measurementForm} input[inputmode="decimal"]`, '80,5')
   await clickText(`${bodyPanel} button`, 'Salva misurazione')
   await tab.until(`document.querySelector('.body-measurements')?.textContent.includes('80,5 kg')`)
