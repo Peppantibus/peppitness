@@ -1,4 +1,6 @@
 import { FreeWorkoutPreview } from './FreeWorkout'
+import { SessionTiming } from './SessionTiming'
+import type { BodyDiary } from '../domain/weights-energy'
 import { WorkoutCardMenu } from './WorkoutCardMenu'
 import { MuscleGroupBadge } from '../components/MuscleGroupBadge'
 import { MuscleGroupImage } from '../components/MuscleGroupImage'
@@ -368,10 +370,10 @@ function SessionNote({ sessionId, note, editable, onChange }: { sessionId: strin
   </section>
 }
 
-export function SessionView({ session, sessions, onChange, onComplete, onDiscard, onEndCorrection, onNote, onDifferentMachine, onTrial, syncSlot, exerciseActions, editing, historyBack = '#/scheda/storico' }: {
+export function SessionView({ session, sessions, bodyData = {}, onChange, onComplete, onDiscard, onEndCorrection, onNote, onDifferentMachine, onTrial, syncSlot, exerciseActions, editing, historyBack = '#/scheda/storico' }: {
   editing?: { store: DiaryStore; catalog: { store: ExercisesStore | null; state: ExercisesState }; context?: WorkoutContext }
   exerciseActions?: (exercise: ExercisePrescription) => ReactNode
-  session: WorkoutSession; sessions: WorkoutSession[]
+  session: WorkoutSession; sessions: WorkoutSession[]; bodyData?: BodyDiary
   onChange: (exerciseId: string, index: number, result: SetResult) => void; onComplete: () => void
   /** Elimina la seduta in corso dopo la conferma esplicita. */
   onDiscard?: () => void
@@ -481,6 +483,7 @@ export function SessionView({ session, sessions, onChange, onComplete, onDiscard
       </>} />
     {session.kind === 'free' && !session.day.exercises.length ? <div className="free-workout-empty"><Icon name="dumbbell" size={32} /><h2>Da cosa vuoi iniziare?</h2><p>Aggiungi il primo esercizio, oppure scegli il cardio e indica i minuti svolti.</p></div> : <div className="session-progress"><div><span>{completedRequired} di {required} serie</span><strong>{required ? Math.round(completedRequired / required * 100) : 0}%</strong></div><progress max={required} value={completedRequired} aria-label="Serie completate" /></div>}
     {finished && <div className="session-correction"><p className="small muted">{correcting ? 'Correzione attiva: le modifiche aggiornano solo lo storico di questa seduta.' : 'Seduta completata.'}</p><button className="button secondary session-correct" onClick={() => { if (correcting) onEndCorrection?.(); setCorrecting(!correcting) }}>{correcting ? 'Fine correzione' : 'Correggi valori'}</button></div>}
+    {finished && <SessionTiming session={session} view={bodyData} />}
     {session.trial && !correcting && <p className="small muted">Seduta di prova</p>}
     {correcting && trialOption}
     <p id="session-reorder-help" className="sr-only">Tieni premuto e trascina. Con la tastiera premi Invio o Spazio, usa le frecce su e giù, poi Invio per confermare o Escape per annullare.</p>

@@ -2,12 +2,12 @@ import type { CycleRecap } from '../domain/cycle-recap.ts'
 import { applyDaySwap, newDaySwap, swapAt, swapBlocked } from '../domain/day-swaps.ts'
 import type { DaySwap, ScheduleExpectation } from '../domain/day-swaps.ts'
 import type { ProgramCycle } from '../domain/programs.ts'
-import { applyOp, emptyDiary, emptyResults, mealLogKey, nextRestTimer, opKey, replay, setValues } from '../domain/diary.ts'
+import { applyOp, emptyDiary, emptyResults, formatDecimal, mealLogKey, nextRestTimer, opKey, replay, setValues } from '../domain/diary.ts'
 import type { DiaryData, DiaryOp } from '../domain/diary.ts'
 import type { DayType, LocalDate, Meal, MealStatus, RestTimerState, SetResult, WorkoutDay, WorkoutSession } from '../domain/types.ts'
 import { keyValueArchive } from './diary-archive.ts'
 import type { ServerArchive, ServerCopy } from './diary-archive.ts'
-import { ClosedWorkoutCycle, countsOf, DiaryFailure, dayFromRow, mealLogFromRow, mergeDiary, recapFromRow, sameLoggedSet, serverTime, sessionFromRow, setFromRow } from './diary-repository.ts'
+import { bodyMeasurementFromRow, bodyProfileFromRow, ClosedWorkoutCycle, countsOf, DiaryFailure, dayFromRow, mealLogFromRow, mergeDiary, recapFromRow, sameLoggedSet, serverTime, sessionFromRow, setFromRow, timingCorrectionFromRow } from './diary-repository.ts'
 import type { DiaryTransport, Row } from './diary-repository.ts'
 import { applyExerciseChange, canUndoChange, changeAt, intact } from '../domain/exercise-changes.ts'
 import type { ExerciseChange } from '../domain/exercise-changes.ts'
@@ -16,6 +16,10 @@ import { localDate } from '../domain/dates.ts'
 import { differentMachine } from '../domain/workout.ts'
 import { editSessionExercises } from '../domain/session-exercises.ts'
 import type { SessionEdit, WorkoutContext } from '../domain/session-exercises.ts'
+import { validBodyMeasurement, validBodyProfile } from '../domain/body-data.ts'
+import type { BodyMeasurement, BodyProfile } from '../domain/body-data.ts'
+import { measuredElapsedSeconds, sameTimingCorrection } from '../domain/session-timing.ts'
+import type { TimingCorrection } from '../domain/session-timing.ts'
 
 /**
  * Da risolvere con una scelta esplicita:
@@ -73,6 +77,9 @@ export const CURSOR_OVERLAP_MS = 5 * 60 * 1000
 const describe = (op: DiaryOp, data: DiaryData): { label: string; value: string } => {
   const session = 'sessionId' in op ? data.sessions.find(item => item.id === op.sessionId) : op.type === 'start' ? op.session : undefined
   switch (op.type) {
+    case 'body-profile': return { label: 'I miei dati', value: describeBodyProfile(op.profile) }
+    case 'body-measurement': return { label: 'Misurazione', value: describeBodyMeasurement(op.measurement) }
+    case 'timing': return { label: 'Durata della seduta', value: describeTiming(op.correction) }
     case 'archive-cycle': return { label: 'Riepilogo del programma', value: op.recap.title }
     case 'view-cycle': return { label: 'Riepilogo del programma', value: 'Visto' }
     case 'swap': case 'undo-swap': return { label: 'Spostamento allenamento', value: `${op.swap.sourceDate} / ${op.swap.targetDate}` }
@@ -101,6 +108,15 @@ const describe = (op: DiaryOp, data: DiaryData): { label: string; value: string 
     case 'day': return { label: `Giornata ${op.date}`, value: op.dayType === 'rest' ? 'Riposo' : 'Palestra' }
   }
 }
+const describeBodyProfile = (profile: BodyProfile) =>
+  [profile.heightCm === null ? '' : `${formatDecimal(profile.heightCm)} cm`, profile.birthDate].filter(Boolean).join(' · ') || 'Campi vuoti'
+const describeBodyMeasurement = (measurement: BodyMeasurement) =>
+  `${measurement.date} · ${formatDecimal(measurement.weightKg)} kg${measurement.bodyFatPercent === null ? '' : ` · ${formatDecimal(measurement.bodyFatPercent)}%`}`
+const describeTiming = (correction: TimingCorrection | null) => [
+  correction?.weightsSeconds == null ? '' : `Pesi ${correction.weightsSeconds} s`,
+  correction?.cardioSeconds == null ? '' : `Cardio ${correction.cardioSeconds} s`,
+  correction?.cardioOverlap ? (correction.cardioOverlap === 'included' ? 'Cardio incluso' : 'Cardio a parte') : '',
+].filter(Boolean).join(' · ') || 'Nessuna correzione'
 const sessionOf = (op: DiaryOp) => op.type === 'start' ? op.session.id : 'sessionId' in op ? op.sessionId : null
 
 /**
@@ -419,6 +435,7 @@ export class DiaryStore {
   private enqueue(op: DiaryOp) {
     const key = opKey(op)
     const replaceable = op.type === 'set' || op.type === 'meal' || op.type === 'day' || op.type === 'note'
+      || op.type === 'body-profile' || op.type === 'timing'
     // Si uniscono solo operazioni mai inviate: una già tentata potrebbe essere stata
     // applicata dal server con risposta persa e deve essere verificata così com'è.
     // Stesso tipo: la nota condivide la chiave della seduta con avvio e completamento.
@@ -450,7 +467,8 @@ export class DiaryStore {
     this.merge(this.readLocal())
     if (this.view.sessions.some(session => !session.completedAt)) return null
     const id = crypto.randomUUID()
-    const session: WorkoutSession = { id, kind: 'free', date, timeZone, day: { id, label: 'Libero', title: 'Allenamento libero', subtitle: '', exercises: [] }, startedAt: new Date().toISOString(), results: {} }
+    const startedAt = new Date().toISOString()
+    const session: WorkoutSession = { id, kind: 'free', date, timeZone, day: { id, label: 'Libero', title: 'Allenamento libero', subtitle: '', exercises: [] }, startedAt, timingStartedAt: startedAt, results: {} }
     this.enqueue({ type: 'start', opId: crypto.randomUUID(), session, planId: null, versionId: null, timeZone })
     return id
   }
@@ -463,7 +481,8 @@ export class DiaryStore {
     }
     if (this.view.sessions.some(session => !session.completedAt)) return null
     const cycle = args.cycle && cycleInfo(args.cycle, args.date).status === 'active' ? { ...args.cycle } : undefined
-    const session: WorkoutSession = { id: crypto.randomUUID(), planId: args.planId, cycleRecorded: true, ...(cycle ? { cycle } : {}), versionId: args.versionId, timeZone: args.timeZone, date: args.date, day: structuredClone(args.day), startedAt: new Date().toISOString(), results: emptyResults(args.day) }
+    const startedAt = new Date().toISOString()
+    const session: WorkoutSession = { id: crypto.randomUUID(), planId: args.planId, cycleRecorded: true, ...(cycle ? { cycle } : {}), versionId: args.versionId, timeZone: args.timeZone, date: args.date, day: structuredClone(args.day), startedAt, timingStartedAt: startedAt, results: emptyResults(args.day) }
     this.enqueue({ type: 'start', opId: crypto.randomUUID(), session, planId: args.planId, versionId: args.versionId, timeZone: args.timeZone, expectedSchedule: args.expectedSchedule })
     return session.id
   }
@@ -527,7 +546,22 @@ export class DiaryStore {
     if (session.kind === 'free' && !session.day.exercises.length) { this.emit({ message: 'Aggiungi un esercizio prima di terminare, oppure elimina la seduta vuota.' }); return }
     this.data.restTimer = null
     this.drop(op => op.type === 'set' && op.sessionId === sessionId && op.opId !== this.inFlight && !this.setValuesFor(op))
-    this.enqueue({ type: 'complete', opId: crypto.randomUUID(), sessionId, at: new Date().toISOString() })
+    const end = new Date()
+    const elapsedSeconds = measuredElapsedSeconds(session, end.getTime())
+    this.enqueue({ type: 'complete', opId: crypto.randomUUID(), sessionId, at: end.toISOString(), elapsedSeconds: elapsedSeconds ?? undefined })
+  }
+  saveBodyProfile = (profile: BodyProfile) => {
+    if (!validBodyProfile(profile)) return
+    this.enqueue({ type: 'body-profile', opId: crypto.randomUUID(), profile })
+  }
+  saveBodyMeasurement = (values: Omit<BodyMeasurement, 'id' | 'recordedAt'>, id?: string) => {
+    this.merge(this.readLocal())
+    const existing = id ? this.view.bodyMeasurements?.find(item => item.id === id) : undefined
+    if (id && !existing) return false
+    const measurement = { ...values, id: existing?.id ?? crypto.randomUUID(), recordedAt: existing?.recordedAt ?? new Date().toISOString() }
+    if (!validBodyMeasurement(measurement)) return false
+    this.enqueue({ type: 'body-measurement', opId: crypto.randomUUID(), measurement })
+    return true
   }
   discardSession = (sessionId: string) => {
     const session = this.view.sessions.find(item => item.id === sessionId)
@@ -726,6 +760,27 @@ export class DiaryStore {
     const key = opKey(op)
     const known = this.data.revisions[key]
     switch (op.type) {
+      case 'body-profile': {
+        const values = { height_cm: op.profile.heightCm, birth_date: op.profile.birthDate }
+        const row = await this.write('body_profiles', {}, values, null, known, signal,
+          remote => {
+            const { profile } = bodyProfileFromRow(remote)
+            return profile.heightCm === op.profile.heightCm && profile.birthDate === op.profile.birthDate
+          }, remote => describeBodyProfile(bodyProfileFromRow(remote).profile))
+        this.adoptRemote('body_profiles', row)
+        return
+      }
+      case 'body-measurement': {
+        const { id, date, weightKg, bodyFatPercent, recordedAt } = op.measurement
+        const values = { measured_on: date, weight_kg: weightKg, body_fat_percent: bodyFatPercent }
+        const row = await this.write('body_measurements', { id }, values, { recorded_at: recordedAt }, known, signal,
+          remote => {
+            const { measurement } = bodyMeasurementFromRow(remote)
+            return measurement.date === date && measurement.weightKg === weightKg && measurement.bodyFatPercent === bodyFatPercent
+          }, remote => describeBodyMeasurement(bodyMeasurementFromRow(remote).measurement))
+        this.adoptRemote('body_measurements', row)
+        return
+      }
       case 'archive-cycle': {
         let row: Row | null
         if (transport.finishCycle) {
@@ -790,10 +845,10 @@ export class DiaryStore {
         try {
           if (op.session.kind === 'free') {
             if (!transport.startFree) throw new DiaryFailure('unavailable')
-            row = await transport.startFree({ sessionId: op.session.id, date: op.session.date, timeZone: op.timeZone }, signal)
+            row = await transport.startFree({ sessionId: op.session.id, date: op.session.date, timeZone: op.timeZone, startedAt: op.session.timingStartedAt }, signal)
           } else {
             if (!op.versionId) throw new DiaryFailure('rejected')
-            row = await transport.start({ sessionId: op.session.id, versionId: op.versionId, dayId: op.session.day.id, date: op.session.date, timeZone: op.timeZone, expectedSchedule: op.expectedSchedule }, signal)
+            row = await transport.start({ sessionId: op.session.id, versionId: op.versionId, dayId: op.session.day.id, date: op.session.date, timeZone: op.timeZone, startedAt: op.session.timingStartedAt, expectedSchedule: op.expectedSchedule }, signal)
           }
         }
         catch (error) {
@@ -816,8 +871,19 @@ export class DiaryStore {
         return
       }
       case 'complete': {
-        const remote = await this.write('workout_sessions', { id: op.sessionId }, { status: 'completed' }, null, known, signal,
+        if (this.data.server.sessions.some(session => session.id === op.sessionId && session.completedAt)) return
+        const remote = await this.write('workout_sessions', { id: op.sessionId }, { status: 'completed', ...(op.elapsedSeconds === undefined ? {} : { elapsed_seconds: op.elapsedSeconds }) }, null, known, signal,
           row => row.status === 'completed', row => row.status === 'completed' ? 'Completata' : 'In corso')
+        this.adoptRemote('workout_sessions', remote)
+        return
+      }
+      case 'timing': {
+        // Completa gli invii rimasti in coda dai client con correzione della durata.
+        if (known === undefined) throw new DiaryFailure('unavailable')
+        const values = { weights_seconds_override: op.correction?.weightsSeconds ?? null,
+          cardio_seconds_override: op.correction?.cardioSeconds ?? null, cardio_overlap: op.correction?.cardioOverlap ?? null }
+        const remote = await this.write('workout_sessions', { id: op.sessionId }, values, null, known, signal,
+          row => sameTimingCorrection(timingCorrectionFromRow(row), op.correction), row => describeTiming(timingCorrectionFromRow(row)))
         this.adoptRemote('workout_sessions', remote)
         return
       }
@@ -883,7 +949,7 @@ export class DiaryStore {
    * Conflitto o risposta persa: rilettura; se i valori coincidono l'operazione è confermata,
    * altrimenti la vista confermata assume il valore online e il conflitto va risolto.
    */
-  private async write(table: 'workout_sessions' | 'workout_set_logs' | 'meal_logs' | 'diary_days', key: Record<string, string | number>, values: Row, insertOnly: Row | null,
+  private async write(table: 'body_profiles' | 'body_measurements' | 'workout_sessions' | 'workout_set_logs' | 'meal_logs' | 'diary_days', key: Record<string, string | number>, values: Row, insertOnly: Row | null,
     known: number | undefined, signal: AbortSignal, same: (row: Row) => boolean, show: (row: Row) => string): Promise<Row> {
     const transport = this.transport!
     try {
@@ -901,7 +967,15 @@ export class DiaryStore {
 
   private adoptRemote(table: string, row: Row) {
     try {
-      if (table === 'workout_set_logs') {
+      if (table === 'body_profiles') {
+        const { profile, revision } = bodyProfileFromRow(row)
+        this.data.revisions['body-profile'] = revision
+        this.data.server = applyOp(this.data.server, { type: 'body-profile', opId: '', profile })
+      } else if (table === 'body_measurements') {
+        const { measurement, revision } = bodyMeasurementFromRow(row)
+        this.data.revisions[`body-measurement:${measurement.id}`] = revision
+        this.data.server = applyOp(this.data.server, { type: 'body-measurement', opId: '', measurement })
+      } else if (table === 'workout_set_logs') {
         const set = setFromRow(row)
         this.data.revisions[`set:${set.sessionId}:${set.prescriptionId}:${set.index}`] = set.revision
         this.data.server = applyOp(this.data.server, { type: 'set', opId: '', sessionId: set.sessionId, prescriptionId: set.prescriptionId, index: set.index, result: set.result })

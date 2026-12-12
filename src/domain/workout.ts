@@ -128,7 +128,7 @@ export function filledUnchecked(session: WorkoutSession): { exerciseId: string; 
 /** Oltre questo tempo dall'inizio una seduta ancora aperta è probabilmente dimenticata. */
 export const STALE_SESSION_MS = 4 * 60 * 60 * 1000
 export function isStaleSession(session: WorkoutSession, now = Date.now()): boolean {
-  const started = Date.parse(session.startedAt)
+  const started = Date.parse(session.timingStartedAt ?? session.startedAt)
   return !session.completedAt && Number.isFinite(started) && now - started >= STALE_SESSION_MS
 }
 
@@ -175,10 +175,21 @@ export function formatRest(seconds: number): string {
   return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 }
 
-/** Minuti cardio effettivi dalle sole serie completate; distinti dal tempo trascorso nell'app. */
+/** Secondi registrati nelle serie cardio completate. Assenza di risultati distinta da zero. */
+export function completedCardioSeconds(session: WorkoutSession): number | null {
+  let seconds: number | null = null
+  for (const exercise of session.day.exercises.filter(isTimedCardio)) {
+    for (const set of session.results[exercise.id] ?? []) {
+      if (!set.completed) continue
+      try {
+        const amount = parseNonNegativeNumber(set.amount)
+        if (amount !== null) seconds = (seconds ?? 0) + amount
+      } catch { /* input non numerico */ }
+    }
+  }
+  return seconds
+}
+
 export function completedCardioMinutes(session: WorkoutSession): number {
-  return session.day.exercises.filter(isTimedCardio).reduce((total, exercise) => total + (session.results[exercise.id] ?? []).reduce((seconds, set) => {
-    if (!set.completed) return seconds
-    try { return seconds + (parseNonNegativeNumber(set.amount) ?? 0) } catch { return seconds }
-  }, 0), 0) / 60
+  return (completedCardioSeconds(session) ?? 0) / 60
 }

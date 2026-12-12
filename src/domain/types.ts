@@ -2,6 +2,7 @@ import type { ProgramCycle } from './programs.ts'
 import type { MuscleGroup } from './muscle-groups.ts'
 import type { MealEnergy } from './food-energy.ts'
 import type { SnapshotExercise } from './diary.ts'
+import type { TimingCorrection } from './session-timing.ts'
 
 /** Il dominio non dipende dalle risposte Supabase o dalla UI. */
 export type LocalDate = string
@@ -90,6 +91,12 @@ export interface WorkoutSession {
   day: WorkoutDay
   startedAt: string
   completedAt?: string
+  /** Istante di avvio sul dispositivo, distinto dall'arrivo dell'avvio sul server. */
+  timingStartedAt?: string
+  /** Tempo trascorso fra avvio e chiusura sul dispositivo. Assente nello storico precedente. */
+  elapsedSeconds?: number
+  /** Correzione salvata da un client precedente alla durata automatica. */
+  timingCorrection?: TimingCorrection
   results: Record<string, SetResult[]>
   /** Occorrenza nella seduta → esercizio del catalogo registrato su un altro macchinario. */
   differentMachines?: Record<string, string>

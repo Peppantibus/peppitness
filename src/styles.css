@@ -1000,6 +1000,9 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .session-summary-compare { display: flex; align-items: center; justify-content: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--color-text-muted); }
 .session-summary-compare.is-up { color: var(--success-fg); font-weight: var(--weight-semibold); }
 .session-summary .program-actions { justify-content: center; width: 100%; margin-top: var(--space-2); }
+.session-timing { width: 100%; font-size: var(--text-sm); text-align: left; }
+.session-timing > p { margin: 0 0 var(--space-2); }
+.session-timing summary { min-height: var(--touch); padding-block: var(--space-2); color: var(--color-primary); font-weight: var(--weight-semibold); cursor: pointer; }
 .record-list { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
 .record-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon name value" "icon name date"; align-items: center; gap: 0 var(--space-3); padding: var(--space-3) var(--space-4); }
 .record-list li + li { border-top: 1px solid var(--color-border); }
@@ -1090,6 +1093,49 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .preferences-form { margin-top: var(--space-5); }
 .preferences-form > fieldset { display: grid; gap: var(--space-2); }
 .preferences-form > fieldset > label + label, .preferences-form > fieldset > .field-help + label { margin-top: var(--space-3); }
+.body-data > summary { display: flex; align-items: center; gap: var(--space-3); cursor: pointer; }
+.body-data > summary::-webkit-details-marker { display: none; }
+.body-data > summary > svg { flex: none; color: var(--color-primary); }
+.body-data > summary > svg:last-child { margin-left: auto; }
+.body-data[open] > summary > svg:last-child { transform: rotate(180deg); }
+.body-data > .field-help { margin-top: var(--space-2); }
+.body-form { margin-top: var(--space-4); }
+.body-profile-fields { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: var(--space-3); }
+.body-form label, .body-date-field { display: grid; gap: var(--space-2); align-content: start; min-width: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.body-measurement-form .body-date-field { grid-column: 1 / -1; }
+.body-profile-form > .button { margin-top: var(--space-3); }
+.body-measurement-section { margin-top: var(--space-5); padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
+.body-measurement-section header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.body-measurement-section h3 { margin: 0; font-size: var(--text-base); }
+.body-measurement-form .button-row { margin-bottom: 0; }
+.body-measurements { list-style: none; margin: 0; padding: 0; }
+.body-measurements li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-3) 0; border-bottom: 1px solid var(--color-border); }
+.body-measurements li:last-child { padding-bottom: 0; border-bottom: 0; }
+.body-measurements li div { display: grid; }
+.body-measurements time, .body-measurements small { color: var(--color-text-muted); font-size: var(--text-sm); }
+.body-date-trigger {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; min-height: var(--control-md);
+  padding: var(--space-2) var(--space-3); border: 1px solid var(--color-input); border-radius: var(--radius-md);
+  background: var(--color-surface); color: var(--color-text); text-align: left; font-size: var(--text-base); font-variant-numeric: tabular-nums;
+}
+.body-date-trigger:hover { background: var(--color-surface-muted); }
+.body-date-trigger svg { flex: none; color: var(--color-primary); }
+.body-date-calendar { max-width: 24rem; margin-inline: auto; }
+.body-date-calendar .body-date-controls {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(4.5rem, .55fr) auto; align-items: center;
+  gap: var(--space-2); margin: var(--space-4) 0 var(--space-3);
+}
+.body-date-controls label { min-width: 0; }
+.body-date-controls .icon-button { min-width: var(--touch); width: var(--touch); padding: 0; }
+.body-date-controls input { text-align: center; font-variant-numeric: tabular-nums; }
+.body-date-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1); text-align: center; }
+.body-date-weekday { padding-block: var(--space-2); color: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--weight-semibold); }
+.body-date-days button { min-height: var(--touch); border-radius: var(--radius-md); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+.body-date-days button:disabled { opacity: .4; }
+.body-date-days button:hover:not(:disabled) { background: var(--color-surface-muted); }
+.body-date-days button[aria-current="date"] { box-shadow: inset 0 0 0 1px var(--color-control); }
+.body-date-days button[aria-pressed="true"], .body-date-days button[aria-pressed="true"]:hover { background: var(--color-primary); color: var(--color-on-primary); }
+.body-date-actions { display: flex; justify-content: flex-end; margin-top: var(--space-2); }
 .weekday-options { margin-top: var(--space-5); }
 .settings-note { margin-top: var(--space-4); padding: var(--space-4); border-radius: var(--radius-md); background: var(--color-sage); font-size: var(--text-md); }
 .settings-note p { margin-top: var(--space-1); color: var(--color-text-muted); }
