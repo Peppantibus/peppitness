@@ -369,7 +369,7 @@ export function App() {
       onDiscard={() => { diary.store.discardSession(activeSession.id); navigate('/scheda'); setAnnouncement('Seduta eliminata.') }}
       onComplete={() => finishSession(activeSession, false)} />
       : <section className="panel empty-state"><h1>Nessun allenamento in corso</h1><p>Seleziona una seduta dalla scheda per iniziare.</p><a href="#/scheda" className="button primary">Vai alla scheda</a></section>)}
-    {historySession && <SessionView key={historySession.id} session={historySession} sessions={view.sessions} historyBack={`#${historyRoute(page.historyTab)}`} onChange={updateResult(historySession.id)} onComplete={() => undefined} onEndCorrection={() => diary.store.discardIncomplete(historySession.id)} onNote={updateNote(historySession.id)}
+    {historySession && <SessionView key={historySession.id} session={historySession} sessions={view.sessions} bodyData={view} historyBack={`#${historyRoute(page.historyTab)}`} onChange={updateResult(historySession.id)} onComplete={() => undefined} onEndCorrection={() => diary.store.discardIncomplete(historySession.id)} onNote={updateNote(historySession.id)}
       onDifferentMachine={(id, checked) => diary.store.setDifferentMachine(historySession.id, id, checked)} onTrial={checked => diary.store.setTrial(historySession.id, checked)} syncSlot={syncIndicator} />}
     {!validRoute && <section className="panel empty-state"><h1>Questa pagina non è disponibile</h1><a className="button primary" href={`#/${section}`}>Torna al tuo spazio</a></section>}
     {meal && <Modal label={`${meal.name}, ${formatDate(date)}`} onClose={() => navigate('/dieta')}>
@@ -385,7 +385,7 @@ export function App() {
         <button type="button" className="button danger workout-cancel-confirm" onClick={() => { diary.store.discardSession(activeSession.id); setDiscardingSessionId(null); setAnnouncement('Allenamento annullato.') }}>Annulla</button></div>
     </Modal>}
     {activeSession && diary.state.phase === 'ready' && !discardingSessionId && <StaleSessionPrompt session={activeSession} today={today} onFinish={markFilled => finishSession(activeSession, markFilled)} onResume={() => navigate('/scheda/seduta')} />}
-    {summarySession && <SessionSummaryDialog session={summarySession} sessions={view.sessions} onClose={() => setSummarySessionId(null)} />}
+    {summarySession && <SessionSummaryDialog session={summarySession} view={view} onClose={() => setSummarySessionId(null)} />}
     {diary.state.restTimer && <RestTimer timer={diary.state.restTimer} onChange={diary.store.setRestTimer} />}
     <div className="toast-stack">
       {toast && <Toast key={toast.id} toast={toast} onClose={() => setToast(current => current?.id === toast.id ? null : current)} />}

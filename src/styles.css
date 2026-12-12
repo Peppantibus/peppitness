@@ -1002,6 +1002,7 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .session-summary .program-actions { justify-content: center; width: 100%; margin-top: var(--space-2); }
 .session-timing { width: 100%; font-size: var(--text-sm); text-align: left; }
 .session-timing > p { margin: 0 0 var(--space-2); }
+.session-timing summary { min-height: var(--touch); padding-block: var(--space-2); color: var(--color-primary); font-weight: var(--weight-semibold); cursor: pointer; }
 .record-list { display: grid; margin: 0; padding: 0; list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
 .record-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "icon name value" "icon name date"; align-items: center; gap: 0 var(--space-3); padding: var(--space-3) var(--space-4); }
 .record-list li + li { border-top: 1px solid var(--color-border); }

@@ -1,4 +1,5 @@
 import { Icon } from '../components/Icon'
+import type { DiaryData } from '../domain/diary'
 import { Modal } from '../components/Modal'
 import { formatDate } from '../domain/dates'
 import { sessionSummary } from '../domain/records'
@@ -10,10 +11,10 @@ const decimal = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 })
 const duration = (minutes: number) => minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
 
 /** Riepilogo mostrato appena terminato l'allenamento: durata, serie, volume, record e confronto. */
-export function SessionSummaryDialog({ session, sessions, onClose }: {
-  session: WorkoutSession; sessions: WorkoutSession[]; onClose: () => void
+export function SessionSummaryDialog({ session, view, onClose }: {
+  session: WorkoutSession; view: DiaryData; onClose: () => void
 }) {
-  const summary = sessionSummary(session, sessions)
+  const summary = sessionSummary(session, view.sessions)
   const { previous } = summary
   const current = summary.comparisonCurrent ?? summary
   const change = previous && previous.volume > 0 && current.volume > 0 ? Math.round((current.volume - previous.volume) / previous.volume * 100) : null
@@ -37,7 +38,7 @@ export function SessionSummaryDialog({ session, sessions, onClose }: {
         <div><dt>Serie</dt><dd>{summary.sets}<small>/{summary.requiredSets}</small></dd></div>
         <div><dt>Volume</dt><dd>{summary.volume > 0 ? <>{decimal.format(summary.volume)}<small> kg</small></> : '—'}</dd></div>
       </dl>
-      <SessionTiming session={session} />
+      <SessionTiming session={session} view={view} />
       {records > 0 && <section className="session-summary-records" aria-labelledby="summary-records">
         <h3 id="summary-records"><Icon name="star" size={20} />{records === 1 ? 'Nuovo record personale' : `${records} nuovi record personali`}</h3>
         <ul>{summary.records.map(record => <li key={record.exercise.id}><span>{record.exercise.name}</span><strong>{formatResult(session.results[record.exercise.id]?.[record.index], record.exercise)}</strong></li>)}</ul>

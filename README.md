@@ -20,6 +20,16 @@ PWA mobile-first per seguire una scheda di allenamento e un piano alimentare gio
 - **Importazione**: scheda e dieta da due modelli Word strutturati, letti sul dispositivo e confermati con un'anteprima modificabile.
 - **Offline**: le registrazioni restano sul telefono e si sincronizzano quando torna la rete.
 
+### Calorie attive del blocco pesi
+
+Il riepilogo e il dettaglio storico stimano il consumo oltre il riposo durante i pesi, recuperi ordinari inclusi. Usano i secondi del blocco restituiti da `sessionTiming` e l’ultima pesata entro la data della seduta. Correggere quella pesata aggiorna anche lo storico. Il calcolo avviene sul dispositivo.
+
+Il riferimento per una seduta con più esercizi e serie da 8–15 ripetizioni è la voce 02054, pari a 3,5 MET lordi. L’app usa `(3,5 − 1) × 3,5 × kg / 200 × minuti` e arrotonda alle decine solo per la lettura. Con età ignota assume il riferimento adulto. Con età nota lo applica tra i 19 e i 59 anni. [Compendium 2024, attività di condizionamento](https://pacompendium.com/conditioning-exercise/) · [Fascia d’età](https://pacompendium.com/adult-compendium/)
+
+Usare 3,5 MET come media dell’intero blocco è un’approssimazione di Peppitness. La revisione del 2024 distingue lavoro, pause e recupero successivo e riporta l’indicazione di applicare i MET ai periodi attivi. Il diario misura soltanto la durata del blocco. Pause lunghe possono quindi gonfiare la stima. [Revisione, §4.5](https://pmc.ncbi.nlm.nih.gov/articles/PMC11393209/)
+
+La tabella 2 di Lytle stima direttamente le kcal nette con `0,874 × altezza(cm) − 0,596 × età(anni) − 1,016 × massa grassa(kg) + 1,638 × massa magra DXA(kg) + 2,461 × volume(kg)/1000 − 110,742`. Il volume somma ripetizioni per kg sollevati in ogni serie. Il protocollo comprendeva sette esercizi su macchine pneumatiche Keiser, riscaldamento al 60% del massimale stimato e due o tre serie al 70%, con partenze ogni due minuti. Il diario non verifica la percentuale del massimale né la cadenza effettiva. Un plank a secondi e un carico per manubrio o per lato rendono inoltre incompleto o ambiguo il tonnellaggio. Peso meno massa grassa darebbe una massa priva di grasso che comprende anche il minerale osseo, mentre lo studio ha usato la massa magra DXA. Per queste ragioni anche una pesata completa mantiene il metodo MET. Il SEE di 28,5 kcal riguarda il modello sul campione studiato. [Lytle et al., tabelle 1–2 e protocollo](https://www.researchgate.net/publication/331134846_Predicting_Energy_Expenditure_of_an_Acute_Resistance_Exercise_Bout_in_Men_and_Women)
+
 ## Stack
 
 - **Frontend**: React 19 + TypeScript, build con [Vite](https://vite.dev) e installabile come PWA (`vite-plugin-pwa`).
