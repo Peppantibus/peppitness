@@ -76,11 +76,20 @@ test('il cardio saltato non cambia il tempo pesi e il cardio più lungo della se
   }
 })
 
-test('storico senza metadati e chiusura dimenticata conservano i dati registrati disponibili', () => {
+test('lo storico distingue orari salvati, cronometro e chiusura dimenticata', () => {
   const legacy = { ...session, results: { press: session.results.press! } }
   assert.equal(sessionTiming(legacy).observedElapsedSeconds, null)
-  assert.deepEqual(sessionTiming(legacy).weights, { seconds: null, source: 'unknown' })
+  assert.deepEqual(sessionTiming(legacy).weights, { seconds: 3960, source: 'historical' })
   assert.deepEqual(sessionTiming(legacy).cardio, { seconds: null, source: 'unknown' })
+  assert.deepEqual(sessionTiming(session).weights, { seconds: 3000, source: 'historical' })
+  for (const unreliable of [
+    { ...legacy, startedAt: '2026-01-07T10:00:00Z', completedAt: '2026-01-07T11:06:00Z' },
+    { ...legacy, completedAt: '2026-01-08T10:00:10Z' },
+    { ...legacy, completedAt: '2026-01-08T14:00:00Z' },
+    { ...legacy, timingStartedAt: legacy.startedAt },
+  ]) {
+    assert.deepEqual(sessionTiming(unreliable).weights, { seconds: null, source: 'unknown' })
+  }
   const stale = { ...session, elapsedSeconds: 18000 }
   assert.equal(sessionTiming(stale).observedElapsedSeconds, 18000)
   assert.equal(sessionTiming(stale).weights.seconds, null)

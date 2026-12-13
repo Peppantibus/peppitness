@@ -13,7 +13,7 @@ export type BodyDiary = Pick<DiaryData, 'bodyProfile' | 'bodyMeasurements'>
 type WeightsEnergy =
   | { method: 'met'; activeKcal: number; grossMet: number; weightKg: number; seconds: number }
   | { method: 'cardio-only'; activeKcal: 0 }
-  | { method: null; activeKcal: null; reason: string }
+  | { method: null; activeKcal: null; reason: string; missingWeight?: true }
 
 const unavailable = (reason: string): WeightsEnergy => ({ method: null, activeKcal: null, reason })
 
@@ -24,6 +24,7 @@ export function weightsEnergy(session: WorkoutSession, view: BodyDiary): Weights
   let hasTypicalReps = false
   let hasCardio = false
   let untimedCardio = false
+  let timedWeightsSeconds = 0
   for (const exercise of session.day.exercises) {
     const cardio = exerciseMuscleGroup(exercise) === 'Cardio'
     for (const result of session.results[exercise.id] ?? []) {
@@ -36,6 +37,7 @@ export function weightsEnergy(session: WorkoutSession, view: BodyDiary): Weights
         if (exercise.mode !== 'seconds') untimedCardio = true
       } else {
         lifts.add(exercise.exerciseId)
+        if (exercise.mode === 'seconds') timedWeightsSeconds += values.amount
         if (exercise.mode === 'reps' && exercise.comparison?.loadConvention !== 'bodyweight'
           && values.amount >= 8 && values.amount <= 15) hasTypicalReps = true
       }
@@ -43,16 +45,22 @@ export function weightsEnergy(session: WorkoutSession, view: BodyDiary): Weights
   }
   if (!lifts.size) return hasCardio ? { method: 'cardio-only', activeKcal: 0 }
     : unavailable('Manca una serie completata con ripetizioni o secondi registrati.')
-  const { weights } = sessionTiming(session)
-  if (untimedCardio || weights.seconds === null) return unavailable('Manca una durata attendibile del solo blocco pesi.')
   if (lifts.size < 2 || !hasTypicalReps) return unavailable('Le serie registrate non identificano un blocco con più esercizi e serie di pesi da 8–15 ripetizioni.')
 
   const { measurement, ageYears } = bodyAtDate(view.bodyProfile, view.bodyMeasurements ?? [], session.date)
-  if (!measurement || !Number.isFinite(measurement.weightKg) || measurement.weightKg <= 0)
-    return unavailable('Manca una pesata registrata entro il giorno della seduta.')
+  const { weights } = sessionTiming(session)
+  const seconds = weights.seconds
+  const hasDuration = !untimedCardio && seconds !== null
+    && (weights.source !== 'historical' || seconds > timedWeightsSeconds)
+  if (!measurement || !Number.isFinite(measurement.weightKg) || measurement.weightKg <= 0) {
+    const reason = hasDuration ? 'Manca una pesata registrata entro il giorno della seduta.'
+      : 'Mancano una durata attendibile del blocco pesi e una pesata datata entro la seduta.'
+    return { method: null, activeKcal: null, reason, missingWeight: true }
+  }
+  if (!hasDuration) return unavailable('Manca una durata attendibile del solo blocco pesi.')
   if (ageYears !== null && (ageYears < 19 || ageYears > 59))
     return unavailable('Il riferimento MET scelto copre le età da 19 a 59 anni.')
 
-  const activeKcal = (grossMet - 1) * 3.5 * measurement.weightKg / 200 * (weights.seconds / 60)
-  return { method: 'met', activeKcal, grossMet, weightKg: measurement.weightKg, seconds: weights.seconds }
+  const activeKcal = (grossMet - 1) * 3.5 * measurement.weightKg / 200 * (seconds / 60)
+  return { method: 'met', activeKcal, grossMet, weightKg: measurement.weightKg, seconds }
 }

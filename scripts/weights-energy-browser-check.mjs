@@ -1,7 +1,7 @@
 // Preview con API simulate. Avvio, registrazione e chiusura dalla UI, poi dettaglio offline.
 import assert from 'node:assert/strict'
 import { fixtureSession, fixtureStorageKey, installAuthFixture } from './lib/browser-auth-fixture.mjs'
-import { sampleMeals, sampleWorkoutDays, seedFollowedPlans } from './lib/diary-fixture.mjs'
+import { diaryFixture, sampleMeals, sampleWorkoutDays, seedFollowedPlans } from './lib/diary-fixture.mjs'
 import { baseUrl, ensureChrome, ensurePreview, openTab } from './lib/import-browser-harness.mjs'
 
 const preview = await ensurePreview()
@@ -13,13 +13,36 @@ try {
   const account = fixtureSession()
   const day = sampleWorkoutDays[0]
   const treadmill = { ...day.exercises[3], exerciseId: 'treadmill', name: 'Tapis roulant', sets: 1, target: '960 secondi', restSeconds: 0 }
-  seedFollowedPlans(mock, account.user.id, { workoutDays: [{ ...day, exercises: [...day.exercises, treadmill] }], meals: sampleMeals })
+  const { versionId } = seedFollowedPlans(mock, account.user.id, { workoutDays: [{ ...day, exercises: [...day.exercises, treadmill] }], meals: sampleMeals })
   mock.diary.body_measurements = [{ id: 'aaaaaaaa-0000-4000-8000-000000000001', owner_id: account.user.id,
     measured_on: '2025-01-01', recorded_at: '2025-01-01T10:00:00Z', weight_kg: 78, body_fat_percent: null, revision: 1 }]
+  const historyIds = ['aaaaaaaa-0000-4000-8000-000000000002', 'aaaaaaaa-0000-4000-8000-000000000003']
+  for (const [index, date] of ['2025-01-02', '2024-12-30'].entries()) {
+    const url = new URL('/rest/v1/rpc/start_workout_session', baseUrl)
+    const { status, data: row } = diaryFixture({
+      headers: { authorization: `Bearer ${account.access_token}` },
+      postData: JSON.stringify({ p_session_id: historyIds[index], p_version_id: versionId, p_day_id: mock.programTables.workout_days[0].id,
+        p_diary_date: date, p_time_zone: 'Europe/Rome' }),
+    }, url, mock)
+    assert.equal(status, 200)
+    Object.assign(row, { status: 'completed', started_at: date + 'T09:00:00Z', completed_at: date + 'T10:06:00Z' })
+    for (const [exerciseIndex, amount] of [[0, 10], [3, 30], [4, 960]]) {
+      const { id, exercise_id } = row.day_snapshot.exercises[exerciseIndex]
+      mock.diary.workout_set_logs.push({ owner_id: account.user.id, session_id: row.id, prescription_id: id,
+        exercise_id, set_index: 0, load: null, amount, completed: true, revision: 1, change_id: null })
+    }
+  }
   await tab.send('Storage.clearDataForOrigin', { origin: baseUrl, storageTypes: 'local_storage,indexeddb' })
   await tab.send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem(${JSON.stringify(fixtureStorageKey)}, ${JSON.stringify(JSON.stringify(account))})` })
   await tab.viewport(390, 844, true)
-  await tab.navigate(baseUrl + '/#/scheda', 'Boolean(document.querySelector(".workout-summary .primary"))')
+  await tab.navigate(baseUrl + '/#/scheda/storico/' + historyIds[0], "document.querySelector('.session-timing summary')?.textContent === 'Pesi · circa 170 kcal attive'")
+  await tab.click('.session-timing summary')
+  assert.ok(await tab.evaluate("document.querySelector('.session-timing details').innerText.includes('Durata stimata dagli orari')"))
+  await tab.evaluate(`location.hash = '#/scheda/storico/${historyIds[1]}'`)
+  await tab.until("document.querySelector('.session-timing a')?.getAttribute('href') === '#/impostazioni'")
+  assert.ok(await tab.evaluate("document.querySelector('.session-timing').innerText.includes('entro il giorno della seduta')"))
+  await tab.evaluate("location.hash = '#/scheda'")
+  await tab.until('Boolean(document.querySelector(".workout-summary .primary"))')
   // Fissiamo i due istanti letti dal dispositivo quando l'utente avvia e termina.
   await tab.evaluate(`window.workoutClock = Date.now()
     window.Date = new Proxy(Date, { construct(target, args) {
@@ -31,7 +54,7 @@ try {
   // Un esercizio con peso del singolo manubrio senza kg annotati e un plank a tempo.
   for (const [field, value] of [['ripetizioni', '10'], ['secondi', '30'], ['minuti', '16']]) {
     await tab.evaluate(`(() => {
-      const el = document.querySelector('input[aria-label$=", ${field}"]')
+      const el = document.querySelector('input[aria-label*=", ${field}"]')
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '${value}')
       el.dispatchEvent(new Event('input', { bubbles: true }))
       el.closest('.set-grid').querySelector('.set-check').click()
