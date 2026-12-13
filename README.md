@@ -24,6 +24,8 @@ PWA mobile-first per seguire una scheda di allenamento e un piano alimentare gio
 
 Il riepilogo e il dettaglio storico stimano il consumo oltre il riposo durante i pesi, recuperi ordinari inclusi. Usano i secondi del blocco restituiti da `sessionTiming` e l’ultima pesata entro la data della seduta. Correggere quella pesata aggiorna anche lo storico. Il calcolo avviene sul dispositivo.
 
+Per una seduta precedente al cronometro, l’app può stimare la durata dagli orari salvati di avvio e chiusura, sottraendo il cardio registrato. Usa l’intervallo se l’avvio cade nella data della seduta e se intercorre almeno un minuto e meno di quattro ore. I ritardi di sincronizzazione possono alterare questa durata, indicata come approssimativa.
+
 Il riferimento per una seduta con più esercizi e serie da 8–15 ripetizioni è la voce 02054, pari a 3,5 MET lordi. L’app usa `(3,5 − 1) × 3,5 × kg / 200 × minuti` e arrotonda alle decine solo per la lettura. Con età ignota assume il riferimento adulto. Con età nota lo applica tra i 19 e i 59 anni. [Compendium 2024, attività di condizionamento](https://pacompendium.com/conditioning-exercise/) · [Fascia d’età](https://pacompendium.com/adult-compendium/)
 
 Usare 3,5 MET come media dell’intero blocco è un’approssimazione di Peppitness. La revisione del 2024 distingue lavoro, pause e recupero successivo e riporta l’indicazione di applicare i MET ai periodi attivi. Il diario misura soltanto la durata del blocco. Pause lunghe possono quindi gonfiare la stima. [Revisione, §4.5](https://pmc.ncbi.nlm.nih.gov/articles/PMC11393209/)

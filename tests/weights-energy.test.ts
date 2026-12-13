@@ -49,12 +49,23 @@ test('solo cardio ha zero kcal di pesi anche senza pesata; un diario vuoto o ape
 })
 
 test('tempo sconosciuto nello storico, chiusura dimenticata o cardio non separabile', () => {
-  for (const elapsedSeconds of [undefined, 5 * 3600, 960, 800]) {
+  for (const elapsedSeconds of [5 * 3600, 960, 800]) {
     const energy = weightsEnergy({ ...hybrid, elapsedSeconds }, weighed)
     assert.ok(energy.method === null && energy.reason.includes('durata'))
   }
   const legacy = { ...hybrid, day: { ...hybrid.day, exercises: [press, plank, { ...treadmill, mode: 'reps' as const }] } }
   assert.equal(weightsEnergy(legacy, weighed).activeKcal, null)
+})
+
+test('storico con orari compatibili e pesata datata recupera la stima anche col tapis', () => {
+  const legacy = { ...hybrid, elapsedSeconds: undefined }
+  assert.deepEqual(weightsEnergy(legacy, weighed), expected)
+  const noWeight = weightsEnergy(legacy, {})
+  assert.ok(noWeight.method === null && noWeight.missingWeight && noWeight.reason.includes('pesata'))
+  const invalid = { ...legacy, completedAt: '2026-01-08T10:16:10Z' }
+  assert.ok(weightsEnergy(invalid, weighed).activeKcal === null, 'L’intervallo al netto del tapis è più corto del plank registrato')
+  const noInputs = weightsEnergy(invalid, {})
+  assert.ok(noInputs.method === null && noInputs.missingWeight && noInputs.reason.includes('durata'))
 })
 
 test('solo peso, profilo completo, prima pesata futura e correzione della pesata storica', () => {
