@@ -24,8 +24,9 @@ export function useRoute() {
   const param = (prefix: string) => route.startsWith(prefix) ? route.split('/')[3] : undefined
   const archived = /^\/scheda\/riepilogo\/archivio\/([a-zA-Z0-9_.-]+)(?:\/passati)?$/.exec(route)
   const closingId = /^\/scheda\/fine-ciclo\/([^/]+)$/.exec(route)?.[1]
-  const workoutHistory = /^\/scheda\/storico(?:\/(passati|liberi))?(?:\/([^/]+))?$/.exec(route)
-  const historyTab: HistoryTab = workoutHistory?.[1] === 'passati' ? 'passati' : workoutHistory?.[1] === 'liberi' ? 'liberi' : 'attuale'
+  const runningHistory = route === '/scheda/storico/corsa'
+  const workoutHistory = runningHistory ? null : /^\/scheda\/storico(?:\/(passati|liberi))?(?:\/([^/]+))?$/.exec(route)
+  const historyTab: HistoryTab = runningHistory ? 'corsa' : workoutHistory?.[1] === 'passati' ? 'passati' : workoutHistory?.[1] === 'liberi' ? 'liberi' : 'attuale'
   return {
     route, section, lastSection,
     isCatalog: route === '/scheda/catalogo',
@@ -39,7 +40,7 @@ export function useRoute() {
     closingPlanId: closingId && isExerciseId(closingId) ? closingId : undefined,
     isImport: route === '/scheda/importa' || route === '/dieta/importa',
     importKind: route === '/dieta/importa' ? 'diet' as const : 'workout' as const,
-    isHistory: route === '/dieta/storico' || Boolean(workoutHistory && !workoutHistory[2]),
+    isHistory: route === '/dieta/storico' || runningHistory || Boolean(workoutHistory && !workoutHistory[2]),
     historyTab,
     isSettings: route === '/impostazioni',
     isSession: route === '/scheda/seduta',

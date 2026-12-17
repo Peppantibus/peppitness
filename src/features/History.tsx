@@ -6,12 +6,15 @@ import type { ProgramIndex, ProgramRoot } from '../domain/programs'
 import { mealStatuses } from '../domain/types'
 import type { HistoryTab } from '../domain/workout-history'
 import { WorkoutHistory } from './WorkoutHistory'
+import { RunningHistory } from './RunningLog'
+import type { RunLogAccess } from './RunningLog'
 
-export function History({ section, state, onDate, programs, current, alsoCurrent, today, tab }: {
+export function History({ section, state, onDate, programs, current, alsoCurrent, today, tab, running }: {
   section: 'dieta' | 'scheda'; state: DiaryData; onDate: (date: string) => void
-  programs: ProgramIndex[]; current: ProgramRoot | null; alsoCurrent?: ProgramRoot[]; today: string; tab: HistoryTab
+  programs: ProgramIndex[]; current: ProgramRoot | null; alsoCurrent?: ProgramRoot[]; today: string; tab: HistoryTab; running: RunLogAccess
 }) {
-  if (section === 'scheda') return <WorkoutHistory state={state} programs={programs.map(entry => entry.plan)} current={current} alsoCurrent={alsoCurrent} today={today} tab={tab} />
+  if (section === 'scheda') return <WorkoutHistory state={state} programs={programs.map(entry => entry.plan)} current={current} alsoCurrent={alsoCurrent} today={today} tab={tab}
+    running={<RunningHistory history={running} today={today} />} />
   const dates = [...new Set(Object.values(state.mealLogs).map(log => log.date))].sort().reverse()
   return <><SubpageHeader back="#/dieta" backLabel="Torna alla dieta" title="Diario dei pasti" subtitle="Le tue registrazioni, giorno per giorno." />
     {dates.length === 0 ? <section className="empty-state panel"><span className="empty-icon"><Icon name="history" size={32} /></span><h2>Il tuo diario parte da qui.</h2>

@@ -6,9 +6,9 @@ import { Icon } from './Icon'
  * Sotto ogni giorno: punto pieno per `done` (qualcosa di registrato), anello per `planned`
  * (seduta prevista). Forme diverse, così lo stato non dipende solo dal colore.
  */
-export function DatePicker({ date, onChange, today = localDate(), planned = [], done = [], plannedLabel = 'seduta prevista', doneLabel = 'registrato' }: {
+export function DatePicker({ date, onChange, today = localDate(), planned = [], done = [], running = [], runningDone = [], plannedLabel = 'seduta prevista', doneLabel = 'registrato' }: {
   date: string; onChange: (date: string) => void; today?: string
-  planned?: string[]; done?: string[]; plannedLabel?: string; doneLabel?: string | ((date: string) => string)
+  planned?: string[]; done?: string[]; running?: string[]; runningDone?: string[]; plannedLabel?: string; doneLabel?: string | ((date: string) => string)
 }) {
   const sameYear = date.slice(0, 4) === today.slice(0, 4)
   const year = sameYear ? {} : { year: 'numeric' } as const
@@ -30,8 +30,21 @@ export function DatePicker({ date, onChange, today = localDate(), planned = [], 
     <div className="week-strip">{weekDates(date).map(day => {
       const isDone = done.includes(day)
       const isPlanned = !isDone && planned.includes(day)
-      return <button key={day} className={`week-day ${day === date ? 'selected' : ''} ${day === today ? 'is-today' : ''}`} aria-pressed={day === date} aria-label={`${formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' })}${day === today ? ', oggi' : ''}${isDone ? `, ${typeof doneLabel === 'function' ? doneLabel(day) : doneLabel}` : isPlanned ? `, ${plannedLabel}` : ''}`} onClick={() => onChange(day)}>
-        <span>{formatDate(day, { weekday: 'short' }).replace('.', '')}</span><strong>{formatDate(day, { day: 'numeric' })}</strong><span className={`week-day-mark ${isDone ? 'is-done' : isPlanned ? 'is-planned' : ''}`} />
+      const hasRun = running.includes(day)
+      const completedRun = runningDone.includes(day)
+      const label = [formatDate(day, { weekday: 'long', day: 'numeric', month: 'long' })]
+      if (day === today) label.push('oggi')
+      if (isDone) label.push(typeof doneLabel === 'function' ? doneLabel(day) : doneLabel)
+      else if (isPlanned) label.push(plannedLabel)
+      if (hasRun) label.push('corsa prevista')
+      if (completedRun) label.push('corsa svolta')
+      return <button key={day} className={`week-day ${day === date ? 'selected' : ''} ${day === today ? 'is-today' : ''}`} aria-pressed={day === date} aria-label={label.join(', ')} onClick={() => onChange(day)}>
+        <span>{formatDate(day, { weekday: 'short' }).replace('.', '')}</span><strong>{formatDate(day, { day: 'numeric' })}</strong>
+        <span className="week-day-marks" aria-hidden="true">
+          <span className={`week-day-mark ${isDone ? 'is-done' : isPlanned ? 'is-planned' : ''}`} hidden={(hasRun || completedRun) && !isDone && !isPlanned} />
+          {hasRun && <span className="week-day-mark is-running" />}
+          {completedRun && <span className="week-day-mark is-running-done" />}
+        </span>
       </button>
     })}</div>
   </section>

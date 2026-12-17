@@ -551,7 +551,11 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .week-day.selected > span:first-child { color: var(--color-primary); }
 .week-day.is-today:not(.selected) { box-shadow: inset 0 0 0 1.5px var(--color-control); }
 .week-day.is-today:not(.selected) strong { color: var(--color-primary); }
+.week-day-marks { display: flex; align-items: center; gap: var(--space-1); height: 6px; }
 .week-day-mark { width: 6px; height: 6px; border-radius: 50%; visibility: hidden; }
+.week-day-mark.is-running, .week-day-mark.is-running-done { visibility: visible; border-radius: 0; transform: rotate(45deg); }
+.week-day-mark.is-running { box-shadow: inset 0 0 0 1.5px var(--color-primary); }
+.week-day-mark.is-running-done { background: var(--color-primary); }
 .week-day-mark.is-done { visibility: visible; background: var(--color-primary); }
 .week-day-mark.is-planned { visibility: visible; box-shadow: inset 0 0 0 1.5px var(--color-control); }
 .selected .week-day-mark.is-planned { box-shadow: inset 0 0 0 1.5px var(--color-primary); }

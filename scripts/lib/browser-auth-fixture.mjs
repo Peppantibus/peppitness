@@ -141,6 +141,8 @@ export async function installAuthFixture(rawSend, socket, appOrigin, state = {})
         }
       } else { status = 400; state.failures.push('Operazione esercizi inattesa') }
     }
+    else if (['/rest/v1/rpc/load_running_documents', '/rest/v1/running_logs'].includes(url.pathname) && request.method === 'GET') data = []
+    else if (url.pathname === '/rest/v1/rpc/load_running_documents' && request.method === 'POST') data = []
     else if (morningPaths.includes(url.pathname)) { const result = morningFixture(request, url, state); status = result.status; data = result.data }
     else if (diaryPaths.includes(url.pathname)) {
       const result = diaryFixture(request, url, state)
