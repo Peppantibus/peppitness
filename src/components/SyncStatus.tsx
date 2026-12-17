@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { Modal } from './Modal'
-import { morningRoutineDefaultTitle } from '../domain/morning-routine'
 import type { DiaryState, DiaryStore } from '../persistence/diary-store'
 
 export const syncLabels: Record<DiaryState['sync'], string> = {
@@ -21,12 +20,22 @@ const syncTitles: Record<DiaryState['sync'], string> = { local: 'Solo in questa 
  * Stato del salvataggio in forma compatta: un'icona che si apre per i dettagli.
  * Il riquadro completo (`SyncStatus`) resta solo quando serve un'azione.
  */
-export function SyncIndicator({ store, state, localOnly = false, withLabel = false, additional }: { store: DiaryStore; state: DiaryState; localOnly?: boolean; withLabel?: boolean; additional?: { pending: number; sending: boolean; conflict: boolean; storage: boolean; onRetry: () => void } }) {
+interface AdditionalSync {
+  label: string
+  pending: number
+  sending: boolean
+  conflict: boolean
+  storage: boolean
+  onRetry: () => void
+}
+
+export function SyncIndicator({ store, state, localOnly = false, withLabel = false, additional = [] }: { store: DiaryStore; state: DiaryState; localOnly?: boolean; withLabel?: boolean; additional?: AdditionalSync[] }) {
   const [open, setOpen] = useState(false)
   const baseSync = localOnly ? 'local' : state.sync
-  const sync = baseSync === 'conflict' || additional?.conflict ? 'conflict' : additional && !additional.storage ? 'local'
-    : additional?.pending && baseSync === 'synced' ? (navigator.onLine ? additional.sending ? 'sending' : 'pending' : 'waiting') : baseSync
-  const pending = !localOnly && sync !== 'conflict' ? state.pending + (additional?.pending ?? 0) : 0
+  const extraPending = additional.reduce((sum, item) => sum + item.pending, 0)
+  const sync = baseSync === 'conflict' || additional.some(item => item.conflict) ? 'conflict' : additional.some(item => !item.storage) ? 'local'
+    : extraPending && baseSync === 'synced' ? (navigator.onLine ? additional.some(item => item.sending) ? 'sending' : 'pending' : 'waiting') : baseSync
+  const pending = !localOnly && sync !== 'conflict' ? state.pending + extraPending : 0
   const title = `${syncTitles[sync]}${pending ? ` (${pending})` : ''}`
   return <>
     {withLabel
@@ -37,11 +46,11 @@ export function SyncIndicator({ store, state, localOnly = false, withLabel = fal
         <span className={`sync-details-icon sync-indicator-${sync}`}><Icon name={syncIcons[sync]} size={24} /></span>
         <h2>{syncTitles[sync]}</h2>
         <p>{syncLabels[sync]}{pending ? ` Registrazioni in attesa: ${pending}.` : ''}</p>
-        {Boolean(additional?.pending) && <p>{morningRoutineDefaultTitle}: {additional!.pending} modifiche in attesa. Trovi stato e possibili conflitti nella Scheda.</p>}
+        {additional.filter(item => item.pending > 0).map(item => <p key={item.label}>{item.label} · {item.pending} {item.pending === 1 ? 'modifica in attesa' : 'modifiche in attesa'}. Trovi lo stato nella Scheda.</p>)}
         {!localOnly && !state.storage && <p>Archivio del dispositivo non disponibile: tieni aperta la pagina finché le registrazioni risultano sincronizzate.</p>}
         {sync === 'conflict' && <p>Trovi le registrazioni da confrontare in cima alla pagina.</p>}
         {sync === 'synced' && <p className="muted">Le registrazioni sono salvate anche online e le ritrovi da ogni dispositivo.</p>}
-        <div className="program-actions">{sync === 'waiting' && <button type="button" className="button primary" onClick={() => { store.retryNow(); additional?.onRetry(); setOpen(false) }}>Riprova ora</button>}<button type="button" className="button secondary" onClick={() => setOpen(false)}>Chiudi</button></div>
+        <div className="program-actions">{sync === 'waiting' && <button type="button" className="button primary" onClick={() => { store.retryNow(); additional.forEach(item => item.onRetry()); setOpen(false) }}>Riprova ora</button>}<button type="button" className="button secondary" onClick={() => setOpen(false)}>Chiudi</button></div>
       </div>
     </Modal>}
   </>

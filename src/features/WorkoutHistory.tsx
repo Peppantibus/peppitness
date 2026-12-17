@@ -16,7 +16,7 @@ import { sessionTiming } from '../domain/session-timing'
 import './workout-history.css'
 
 type HistoryCycle = ReturnType<typeof workoutHistory>['past'][number]
-const tabs = [{ value: 'attuale', label: 'Attuale' }, { value: 'passati', label: 'Passati' }, { value: 'liberi', label: 'Liberi' }] satisfies { value: HistoryTab; label: string }[]
+const tabs = [{ value: 'attuale', label: 'Attuale' }, { value: 'passati', label: 'Passati' }, { value: 'liberi', label: 'Liberi' }, { value: 'corsa', label: 'Corsa' }] satisfies { value: HistoryTab; label: string }[]
 const shortDate = (date: string) => formatDate(date, { day: 'numeric', month: 'short', year: 'numeric' })
 const countText = (count: number, singular: string, plural: string) => `${count} ${count === 1 ? singular : plural}`
 const sessionCount = (count: number) => countText(count, 'seduta', 'sedute')
@@ -79,8 +79,8 @@ function CycleLabel({ entry, today, actual }: { entry: HistoryCycle; today: stri
   </>
 }
 
-export function WorkoutHistory({ state, programs, current, alsoCurrent, today, tab }: {
-  state: DiaryData; programs: ProgramRoot[]; current: ProgramRoot | null; alsoCurrent?: ProgramRoot[]; today: string; tab: HistoryTab
+export function WorkoutHistory({ state, programs, current, alsoCurrent, today, tab, running }: {
+  state: DiaryData; programs: ProgramRoot[]; current: ProgramRoot | null; alsoCurrent?: ProgramRoot[]; today: string; tab: HistoryTab; running: ReactNode
 }) {
   const history = workoutHistory(state, programs, current, today, alsoCurrent)
   const currentCycles = history.current ? [history.current, ...history.alsoCurrent] : history.alsoCurrent
@@ -105,5 +105,6 @@ export function WorkoutHistory({ state, programs, current, alsoCurrent, today, t
     {tab === 'liberi' && (history.free.length
       ? <SessionGroups sessions={history.free} tab={tab} openLatest />
       : <p className="panel workout-history-empty">Gli allenamenti liberi compariranno qui dopo averli registrati.</p>)}
+    {tab === 'corsa' && running}
   </>
 }

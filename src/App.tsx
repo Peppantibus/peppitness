@@ -45,6 +45,8 @@ import { ExerciseDetail, SessionView } from './features/Workout'
 import { forgetSessionOrder } from './persistence/session-order'
 import { WorkoutReplacement } from './features/WorkoutReplacement'
 import { MorningRoutineCard, MorningRoutineStatus } from './features/MorningRoutine'
+import { RunningToday } from './features/Running'
+import { RunLogStatus } from './features/RunningLog'
 import { useDiary } from './persistence/use-diary'
 import { useExercises } from './persistence/use-exercises'
 import { useImports } from './persistence/use-imports'
@@ -52,6 +54,7 @@ import { usePlans } from './persistence/use-plans'
 import { usePrograms } from './persistence/use-programs'
 import { useSettings } from './persistence/use-settings'
 import { useMorningRoutine } from './persistence/use-morning-routine'
+import { useRunning } from './persistence/use-running'
 
 const Programs = lazy(() => import('./features/ProgramEditor').then(module => ({ default: module.Programs })))
 const ProgramShareDialog = lazy(() => import('./features/ProgramShareDialog').then(module => ({ default: module.ProgramShareDialog })))
@@ -90,10 +93,16 @@ export function App() {
   const importReview = useImports(isImport || isSettings, onImportSaved)
   const diary = useDiary()
   const morning = useMorningRoutine()
+  const running = useRunning()
   const [morningDirty, setMorningDirty] = useState(false)
   const configured = Boolean(plans.store)
   const view = diary.state.view
-  const timeZone = settings.state.saved?.timeZone ?? 'Europe/Rome'
+  const timeZone = settings.state.saved?.timeZone ?? running.history.state.timeZone ?? 'Europe/Rome'
+  const accountTimeZone = settings.state.saved
+  const runLogStore = running.history.store
+  useEffect(() => {
+    if (accountTimeZone) runLogStore.cacheTimeZone(accountTimeZone.timeZone, accountTimeZone.revision)
+  }, [accountTimeZone, runLogStore])
   const [clock, setClock] = useState(() => new Date().getTime())
   const today = localDate(new Date(clock), timeZone)
   useEffect(() => {
@@ -134,8 +143,8 @@ export function App() {
 
   const schedule = useWorkoutToday({ configured, workout, programs: plans.state.programs, catalogRows: catalog.state.rows, sessions: view.sessions, date, today, changes: view.changes, swaps: view.swaps, closedCycles })
   useEffect(() => {
-    if (configured && isHistory && section === 'scheda') void diary.store.refresh()
-  }, [configured, diary.store, isHistory, section, workout?.plan.id])
+    if (configured && isHistory && section === 'scheda' && page.historyTab !== 'corsa') void diary.store.refresh()
+  }, [configured, diary.store, isHistory, section, workout?.plan.id, page.historyTab])
   const menu = useDietToday({ configured, mealPlans: plans.state.mealPlans, mealPlanId: plans.state.selection?.mealPlanId, view, date,
     programDayType: dailyPrograms.combinedTrainingDates?.includes(date) ? 'training' : schedule.programDayType })
   const { activeSession } = schedule
@@ -166,7 +175,8 @@ export function App() {
   const volatile = diary.store.hasVolatileData || !diary.state.storage
   const pendingEditors = pendingPreferences || catalog.pending || programs.pending || plans.pending || morningDirty
   // Il logout cancella anche le letture d'importazione di questo account: conferma se c'è qualcosa da perdere.
-  const hasUnsavedData = pendingEditors || volatile || diary.store.hasPending || importReview.logoutRisk || morning.store.hasPending || !morning.state.storage
+  const localStorageAvailable = morning.state.storage && running.state.storage && running.history.state.storage
+  const hasUnsavedData = pendingEditors || volatile || diary.store.hasPending || importReview.logoutRisk || morning.store.hasPending || running.store.hasPending || running.history.store.hasPending || !localStorageAvailable
   const editorsBusy = ['saving', 'checking'].includes(catalog.state.phase) || ['saving', 'publishing', 'checking'].includes(programs.state.phase) || ['saving', 'checking'].includes(plans.state.editor.phase)
 
   useEffect(() => {
@@ -185,11 +195,11 @@ export function App() {
 
   useEffect(() => {
     // Il diario sincronizzabile è già sul dispositivo: l'avviso resta per bozze in memoria e letture in corso.
-    if (!pendingEditors && !volatile && morning.state.storage && !importReview.busy && !importReview.unsaved) return
+    if (!pendingEditors && !volatile && localStorageAvailable && !importReview.busy && !importReview.unsaved) return
     const onBeforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [pendingEditors, volatile, morning.state.storage, importReview.busy, importReview.unsaved])
+  }, [pendingEditors, volatile, localStorageAvailable, importReview.busy, importReview.unsaved])
 
   useEffect(() => {
     const receivedProgramId = page.receivedProgramId
@@ -279,8 +289,12 @@ export function App() {
     setAnnouncement(`${message}. Puoi annullare dall’avviso in basso.`)
   }
 
-  const morningSync = { pending: morning.state.pending, conflict: morning.state.sync === 'conflict', sending: morning.state.sync === 'sending', storage: morning.state.storage, onRetry: morning.store.retry }
-  const syncIndicator = <SyncIndicator store={diary.store} state={diary.state} localOnly={!configured} additional={morningSync} />
+  const additionalSync = [
+    { label: morningRoutineDefaultTitle, pending: morning.state.pending, conflict: morning.state.sync === 'conflict', sending: morning.state.sync === 'sending', storage: morning.state.storage, onRetry: morning.store.retry },
+    { label: 'Corsa', pending: running.state.pending, conflict: Boolean(running.state.conflict), sending: running.state.sync === 'sending', storage: running.state.storage, onRetry: running.store.retry },
+    { label: 'Storico corsa', pending: running.history.state.pending, conflict: Boolean(running.history.state.conflict), sending: running.history.state.sync === 'sending', storage: running.history.state.storage, onRetry: running.history.store.retry },
+  ]
+  const syncIndicator = <SyncIndicator store={diary.store} state={diary.state} localOnly={!configured} additional={additionalSync} />
   const importContext = {
     online, catalog: { personal: catalog.state.rows, shared: catalog.state.sharedRows, complete: catalog.state.phase === 'ready' }, selection: plans.state.selection,
     selectionKnown: configured && plans.state.phase === 'ready' && !plans.state.cached,
@@ -290,11 +304,14 @@ export function App() {
   const deletionBlocked = diary.store.hasPending || diary.store.hasVolatileData
   const mealLog = meal ? view.mealLogs[mealLogKey(date, meal.id)] : undefined
   const showCycleEnd = section === 'scheda' && (schedule.cycleFinished || Boolean(savedRecap))
+  const runningWorkouts = running.state.program?.workouts
+  const run = runningWorkouts?.find(workout => workout.date === date)
+  const runDates = [...new Set(running.history.state.entries.map(({ log }) => log.date))]
   const workoutToday = section === 'scheda' && showDaily && <WorkoutToday configured={configured} plans={plans} workout={workout} diary={diary} schedule={schedule} date={date} today={today}
-    onFollow={followProgram} workoutWeekdays={settings.state.saved?.workoutWeekdays} onStart={start} onStartFree={startFree} onDiscard={setDiscardingSessionId} timeZone={timeZone} />
+    hasRun={Boolean(run) || runDates.includes(date)} onFollow={followProgram} workoutWeekdays={settings.state.saved?.workoutWeekdays} onStart={start} onStartFree={startFree} onDiscard={setDiscardingSessionId} timeZone={timeZone} />
 
   return <Layout userName={settings.state.saved?.displayName} section={isSettings ? null : section} hasTimer={Boolean(diary.state.restTimer)} focus={programWizard || mealWizard || isMorningEditor} session={isSession || Boolean(historySession)} subpage={subpage}
-    status={syncIndicator} sidebarStatus={<SyncIndicator store={diary.store} state={diary.state} localOnly={!configured} additional={morningSync} withLabel />}>
+    status={syncIndicator} sidebarStatus={<SyncIndicator store={diary.store} state={diary.state} localOnly={!configured} additional={additionalSync} withLabel />}>
     <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
     {!online && <div className="network-notice" role="status"><Icon name="info" size={20} /><span>Rete assente. {configured ? 'Le registrazioni restano sul dispositivo e verranno inviate al ritorno della connessione.' : ''}</span></div>}
     {plans.state.message && showDaily && <p className="small muted plans-message" role="status">{plans.state.message}</p>}
@@ -306,9 +323,10 @@ export function App() {
         <ProgramShareDialog planId={shareWorkout.plan.id} versions={[shareWorkout.version]} onClose={() => setShareWorkout(null)} />
       </Suspense>}
       {showCycleEnd && workoutToday}
-      <DatePicker date={date} onChange={setDate} today={today} planned={section === 'scheda' ? dailyPrograms.combinedTrainingDates ?? schedule.trainingDates : []} done={section === 'scheda' ? schedule.sessionDates : menu.mealDates} doneLabel={section === 'scheda' ? value => view.sessions.some(session => session.date === value && session.completedAt && session.kind !== 'free') ? 'seduta completata' : 'allenamento libero completato' : 'pasti registrati'} />
+      <DatePicker date={date} onChange={setDate} today={today} running={section === 'scheda' ? runningWorkouts?.map(workout => workout.date) : undefined} runningDone={section === 'scheda' ? runDates : undefined} planned={section === 'scheda' ? dailyPrograms.combinedTrainingDates ?? schedule.trainingDates : []} done={section === 'scheda' ? schedule.sessionDates : menu.mealDates} doneLabel={section === 'scheda' ? value => view.sessions.some(session => session.date === value && session.completedAt && session.kind !== 'free') ? 'seduta completata' : 'allenamento libero completato' : 'pasti registrati'} />
       <DateContext date={date} today={today} onToday={() => setDate(today)} />
       {section === 'scheda' && <MorningRoutineCard state={morning.state} date={date} />}
+      {section === 'scheda' && <RunningToday workout={run} state={running.state} store={running.store} date={date} today={today} history={running.history} />}
       {section === 'scheda' && workout && !showCycleEnd && !schedule.cycleUpcoming && <DailyProgram date={date} workout={workout} options={dailyPrograms.options} onChooseProgram={planId => {
         if (!dailyPrograms.options.some(option => option.workout.plan.id === planId)) return
         schedule.resetDay()
@@ -320,7 +338,8 @@ export function App() {
         : !showCycleEnd && workoutToday}
     </>}
     {isHistory && <History section={section} state={view} onDate={setDate} programs={plans.state.programs}
-      current={workout?.plan ?? null} alsoCurrent={dailyPrograms.active.map(item => item.plan)} today={today} tab={page.historyTab} />}
+      current={workout?.plan ?? null} alsoCurrent={dailyPrograms.active.map(item => item.plan)} today={today} tab={page.historyTab} running={running.history} />}
+    {section === 'scheda' && (showDaily || isHistory && page.historyTab === 'corsa') && <RunLogStatus history={running.history} />}
     {section === 'scheda' && (showDaily || isMorning) && <MorningRoutineStatus store={morning.store} state={morning.state} />}
     {isMorning && <Suspense fallback={<p role="status">Apertura della routine…</p>}><MorningRoutinePage store={morning.store} state={morning.state} editing={isMorningEditor} date={date} today={today} onDate={setDate} onDirty={setMorningDirty} /></Suspense>}
     {isCatalog && <Suspense fallback={<p role="status">Apertura del catalogo…</p>}><ExerciseCatalog store={catalog.store} state={catalog.state} /></Suspense>}
@@ -352,7 +371,7 @@ export function App() {
     {isImport && <Suspense fallback={<p role="status">Apertura dell’importazione…</p>}><ImportPlan key={importKind} kind={importKind} engine={importReview.engine} loadFailed={importReview.loadFailed} onRetryLoad={importReview.retryLoad} context={importContext} /></Suspense>}
     {isSettings && <Settings backSection={page.lastSection} weeklyProgram={schedule.weekly && Boolean(workout)} hasUnsavedData={hasUnsavedData} catalogBusy={editorsBusy}
       bodyData={configured && <BodyData state={diary.state} store={diary.store} today={today} />}
-      onSignedOut={() => { diary.store.clearDevice(); morning.store.clearDevice(); plans.store?.clearDevice(); catalog.store?.clearDevice(); forgetSessionOrder(); void importReview.clearDevice() }} {...settings} />}
+      onSignedOut={() => { diary.store.clearDevice(); morning.store.clearDevice(); running.store.clearDevice(); running.history.store.clearDevice(); plans.store?.clearDevice(); catalog.store?.clearDevice(); forgetSessionOrder(); void importReview.clearDevice() }} {...settings} />}
     {isSession && (activeSession ? <SessionView key={activeSession.id} session={activeSession} sessions={view.sessions} onChange={updateResult(activeSession.id)} onNote={updateNote(activeSession.id)}
       onDifferentMachine={(id, checked) => diary.store.setDifferentMachine(activeSession.id, id, checked)} onTrial={checked => diary.store.setTrial(activeSession.id, checked)} syncSlot={syncIndicator}
       editing={{ store: diary.store, catalog, context: diary.state.workoutContext?.[activeSession.id] }}
@@ -389,7 +408,7 @@ export function App() {
     {diary.state.restTimer && <RestTimer timer={diary.state.restTimer} onChange={diary.store.setRestTimer} />}
     <div className="toast-stack">
       {toast && <Toast key={toast.id} toast={toast} onClose={() => setToast(current => current?.id === toast.id ? null : current)} />}
-      <PwaUpdate hidden={isSession || Boolean(historySession)} busy={Boolean(activeSession) || inDetail || pendingEditors || diary.state.sync === 'sending' || morning.state.sync === 'sending' || editorsBusy || importReview.busy} hasDemoData={pendingEditors || volatile || !morning.state.storage || importReview.unsaved} />
+      <PwaUpdate hidden={isSession || Boolean(historySession)} busy={Boolean(activeSession) || inDetail || pendingEditors || diary.state.sync === 'sending' || morning.state.sync === 'sending' || running.state.sync === 'sending' || running.history.state.sync === 'sending' || editorsBusy || importReview.busy} hasDemoData={pendingEditors || volatile || !localStorageAvailable || importReview.unsaved} />
     </div>
   </Layout>
 }

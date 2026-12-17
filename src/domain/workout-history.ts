@@ -5,7 +5,7 @@ import type { ProgramCycle, ProgramRoot } from './programs.ts'
 import { cycleInfo } from './progress.ts'
 import type { WorkoutSession } from './types.ts'
 
-export type HistoryTab = 'attuale' | 'passati' | 'liberi'
+export type HistoryTab = 'attuale' | 'passati' | 'liberi' | 'corsa'
 export const historyRoute = (tab: HistoryTab) => tab === 'attuale' ? '/scheda/storico' : `/scheda/storico/${tab}`
 export const historySessionHref = (tab: HistoryTab, id: string) => `#${historyRoute(tab)}/${id}`
 

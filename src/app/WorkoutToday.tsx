@@ -26,6 +26,7 @@ interface Props {
   date: string
   timeZone: string
   today: string
+  hasRun: boolean
   workoutWeekdays: number[] | undefined
   onStartFree: () => void
   onStart: () => void
@@ -93,7 +94,7 @@ function ActiveRestSession({ title, date, onDiscard }: { title: string; date: st
 }
 
 /** Contenuto quotidiano della Scheda: caricamento, riposo, scelta del programma o seduta del giorno. */
-export function WorkoutToday({ configured, plans, workout, diary, schedule, date, today, workoutWeekdays, onStart, onStartFree, onDiscard, timeZone, onFollow }: Props) {
+export function WorkoutToday({ configured, plans, workout, diary, schedule, date, today, hasRun, workoutWeekdays, onStart, onStartFree, onDiscard, timeZone, onFollow }: Props) {
   const { state } = plans
   const { day, weekly, workoutDays, activeSession, followable } = schedule
   const swapProps = configured && weekly && workout ? { workout, days: schedule.baseDays, date, today, timeZone, store: diary.store, state: diary.state, onApplied: schedule.resetDay } : null
@@ -131,10 +132,10 @@ export function WorkoutToday({ configured, plans, workout, diary, schedule, date
   if (!day && weekly && workout) return <>
     {activeSession && <ActiveRestSession key={activeSession.id} title={activeSession.day.title} date={activeSession.date} onDiscard={() => onDiscard(activeSession.id)} />}
     <section className="rest-day" aria-labelledby="rest-day-title">
-      <span className="rest-day-icon" aria-hidden="true"><Icon name="moon" size={24} /></span>
+      <span className="rest-day-icon" aria-hidden="true"><Icon name={hasRun ? 'dumbbell' : 'moon'} size={24} /></span>
       <div className="rest-day-copy"><span className="eyebrow">{weekdays[weekdayOfDate(date)]!.name}</span>
-      <h2 id="rest-day-title">Giorno di riposo</h2>
-      <p>Nessuna seduta prevista. Prenditi il tempo per recuperare.</p></div>
+      <h2 id="rest-day-title">{hasRun ? 'Nessuna seduta di forza prevista' : 'Giorno di riposo'}</h2>
+      {!hasRun && <p>Nessuna seduta prevista. Prenditi il tempo per recuperare.</p>}</div>
       {!activeSession && swapProps && <WorkoutDaySwap key={`${workout.version.id}:${date}`} {...swapProps} />}
     </section>
     {scheduleStatus}

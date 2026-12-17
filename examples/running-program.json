@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "title": "Programma dimostrativo",
+  "workouts": [
+    {
+      "date": "2027-01-12",
+      "title": "Sei ripetute brevi",
+      "type": "Ripetute",
+      "week": 1,
+      "zone": 3,
+      "warmupSeconds": 480,
+      "cooldownSeconds": 300,
+      "effort": {
+        "kind": "intervals",
+        "repetitions": 6,
+        "runSeconds": 60,
+        "recoverySeconds": 120
+      },
+      "estimatedKm": 3.2,
+      "notes": "Corri i tratti veloci a ritmo regolare. Recupera camminando tra le ripetute."
+    },
+    {
+      "date": "2027-01-14",
+      "title": "Fondo facile",
+      "type": "Corsa facile",
+      "week": 1,
+      "zone": 2,
+      "warmupSeconds": 300,
+      "cooldownSeconds": 300,
+      "effort": {
+        "kind": "continuous",
+        "runSeconds": 1200
+      },
+      "estimatedKm": 3.5,
+      "targetKm": 3,
+      "notes": "Mantieni un ritmo regolare per tutto il tratto centrale."
+    }
+  ]
+}
