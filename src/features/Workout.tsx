@@ -33,7 +33,7 @@ import { SessionExerciseActions, SessionExerciseAddition } from './SessionExerci
 /** Posizione nel ciclo del programma seguito, già formulata per la Scheda. */
 export interface CycleSummary { label: string; detail?: string; ratio: number | null }
 
-export function Workout({ day, days, planId, planTitle, planGuidance, date, today, sessions, onDay, cycle, progressHref, activeSession, onStart, onDiscard, onCancelSelection, onStartFree, freeAvailable = true, scheduleActions, scheduleStatus, suggestedDayId, weekly = false, workoutWeekdays = [] }: {
+export function Workout({ day, days, planId, planTitle, planGuidance, date, today, sessions, onDay, cycle, progressHref, activeSession, onStart, onDiscard, onCancelSelection, cancelSelectionLabel = 'Torna al riposo', onStartFree, freeAvailable = true, scheduleActions, scheduleStatus, suggestedDayId, weekly = false, workoutWeekdays = [] }: {
   day: WorkoutDay; days: WorkoutDay[]; planId: string; planTitle: string; planGuidance?: string; date: string; today: string; sessions: WorkoutSession[]; onDay: (id: string) => void
   onStartFree?: () => void; freeAvailable?: boolean
   scheduleActions?: (onChooseDay: () => void) => ReactNode
@@ -44,8 +44,9 @@ export function Workout({ day, days, planId, planTitle, planGuidance, date, toda
   activeSession?: WorkoutSession; onStart: () => void; weekly?: boolean; workoutWeekdays?: number[]
   /** Richiede la conferma prima di annullare l'allenamento in corso. */
   onDiscard?: () => void
-  /** Torna al riposo prima di avviare la seduta scelta. */
+  /** Rimuove la scelta manuale prima di avviare la seduta. */
   onCancelSelection?: () => void
+  cancelSelectionLabel?: string
 }) {
   const [choosing, setChoosing] = useState(false)
   const [freePreview, setFreePreview] = useState(false)
@@ -113,7 +114,7 @@ export function Workout({ day, days, planId, planTitle, planGuidance, date, toda
         {activeElsewhere && activeSession
           ? <><button ref={startButton} className="button secondary lg workout-start" onClick={onStart}>{startLabel}<Icon name="play" size={20} /></button><p className="workout-blocked">Termina l’allenamento in corso per iniziare questa seduta.</p></>
           : <button ref={startButton} className="button primary lg workout-start" onClick={onStart}>{startLabel}<Icon name="play" size={20} /></button>}
-        {!activeHere && onCancelSelection && <button type="button" className="text-button workout-cancel workout-return-rest" onClick={onCancelSelection}>Torna al riposo</button>}
+        {!activeHere && onCancelSelection && <button type="button" className="text-button workout-cancel workout-return-rest" onClick={onCancelSelection}>{cancelSelectionLabel}</button>}
         {activeSession && onDiscard && <button type="button" className="button secondary danger workout-cancel" aria-haspopup="dialog" onClick={onDiscard}>Annulla allenamento<Icon name="close" size={16} /></button>}
       </section>
       </div>

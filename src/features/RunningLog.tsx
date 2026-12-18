@@ -4,7 +4,7 @@ import { Icon } from '../components/Icon'
 import { Modal } from '../components/Modal'
 import { formatDate } from '../domain/dates'
 import { formatRunClock, freeRunId, parseRunActual, plannedRunId, runDurations, runMetrics, runNumbers, runSurfaces } from '../domain/running-log'
-import type { RunActual, RunLog, RunPrescription } from '../domain/running-log'
+import type { RunActual, RunDurationField, RunLog, RunPrescription } from '../domain/running-log'
 import { runningTiming } from '../domain/running'
 import type { RunningZones } from '../domain/running'
 import type { LoggedRun, RunLogState, RunLogStore } from '../persistence/running-log-store'
@@ -65,15 +65,26 @@ function RunLogForm({ initial, plan, onSave }: {
     if (submitted.current) return
     const form = event.currentTarget
     const data = new FormData(form)
-    const { actual, errors } = parseRunActual(field => {
-      const value = data.get(field)
+    const read = (name: string) => {
+      const value = data.get(name)
       return typeof value === 'string' ? value : ''
+    }
+    const invalidDurations: Partial<Record<RunDurationField, { unit: 'min' | 'sec'; message: string }>> = {}
+    const { actual, errors } = parseRunActual(read, name => {
+      const minutes = read(`${name}-min`).trim()
+      const seconds = read(`${name}-sec`).trim()
+      if (!minutes && !seconds) return undefined
+      if (!/^\d*$/.test(minutes)) invalidDurations[name] = { unit: 'min', message: 'Usa un numero intero di minuti.' }
+      else if (!/^\d*$/.test(seconds) || Number(seconds) > 59) invalidDurations[name] = { unit: 'sec', message: 'Inserisci da 0 a 59 secondi.' }
+      return invalidDurations[name] ? NaN : Number(minutes) * 60 + Number(seconds)
     })
+    for (const [name, issue] of Object.entries(invalidDurations)) errors[name as RunDurationField] = issue.message
     setErrors(errors)
     setStale(false)
     const field = Object.keys(errors)[0]
     if (field) {
-      const input = form.elements.namedItem(field)
+      const unit = invalidDurations[field as RunDurationField]?.unit ?? 'min'
+      const input = form.elements.namedItem(field) ?? form.elements.namedItem(`${field}-${unit}`)
       if (input instanceof HTMLElement) {
         const group = input.closest('details')
         if (group) group.open = true
@@ -87,31 +98,47 @@ function RunLogForm({ initial, plan, onSave }: {
       setStale(true)
     }
   }
-  function field(name: keyof RunActual, label: string, value: string | number | undefined, mode: 'decimal' | 'numeric' | 'text', placeholder?: string, required?: boolean) {
+  function field(name: keyof RunActual, label: string, value: string | number | undefined, mode: 'decimal' | 'numeric', placeholder?: string, required?: boolean) {
     const error = errors[name]
-    const description = error ? `${help}-${name}-error` : mode === 'text' ? help : undefined
+    const description = error ? `${help}-${name}-error` : undefined
     return <label className="routine-field" key={name}>{label}
       <input name={name} defaultValue={value} inputMode={mode} placeholder={placeholder} required={required}
         aria-invalid={Boolean(error)} aria-describedby={description} />
       {error && <span className="running-error" id={description} role="alert">{error}</span>}
     </label>
   }
-  const clockValue = (seconds: number | undefined) => seconds === undefined ? undefined : formatRunClock(seconds)
+  function durationField(name: RunDurationField, label: string, value: number | undefined) {
+    const error = errors[name]
+    const description = error ? `${help}-${name}-error` : undefined
+    return <fieldset className="run-log-duration" key={name}>
+      <legend>{label}</legend>
+      <div className="run-log-duration-fields">
+        <label className="routine-field">Minuti
+          <input name={`${name}-min`} inputMode="numeric" placeholder="0" defaultValue={value === undefined ? undefined : Math.floor(value / 60)}
+            aria-invalid={Boolean(error)} aria-describedby={description} />
+        </label>
+        <label className="routine-field">Secondi
+          <input name={`${name}-sec`} inputMode="numeric" placeholder="00" defaultValue={value === undefined ? undefined : String(value % 60).padStart(2, '0')}
+            aria-invalid={Boolean(error)} aria-describedby={description} />
+        </label>
+      </div>
+      {error && <span className="running-error" id={description} role="alert">{error}</span>}
+    </fieldset>
+  }
   return <>
     {plan && <PlanSummary plan={plan} />}
     <form className="run-log-form" noValidate onSubmit={submit}>
       <fieldset>
         <legend>Dati svolti</legend>
-        <p id={help} className="small muted">Scrivi i tempi in mm:ss o h:mm:ss. Un numero senza due punti indica minuti interi.</p>
-        <div className="run-log-fields">
+        <div className="run-log-fields run-log-required">
           {field('distanceKm', 'Distanza (km)', initial && distance.format(initial.distanceKm), 'decimal', '0,00', true)}
-          {field('totalSeconds', 'Durata totale', clockValue(initial?.totalSeconds), 'text', 'mm:ss', true)}
+          {durationField('totalSeconds', 'Durata totale', initial?.totalSeconds)}
         </div>
       </fieldset>
       <details className="run-log-optional" open={initial && Object.keys(initial).length > 2 ? true : undefined}>
         <summary>Altri dati (facoltativi)<Icon name="chevronDown" size={16} /></summary>
         <div className="run-log-fields">
-          {runDurations.map(({ field: name, label }) => field(name, label, clockValue(initial?.[name]), 'text', 'mm:ss'))}
+          {runDurations.map(({ field: name, label }) => durationField(name, label, initial?.[name]))}
           {runNumbers.map(({ field: name, label }) => field(name, label, initial?.[name], 'numeric'))}
           <label className="routine-field">Superficie<select name="surface" defaultValue={initial?.surface ?? ''}>
             <option value="">Seleziona</option>
@@ -195,7 +222,13 @@ export function RunLogList({ entries, onOpen, daily = false }: { entries: Logged
   return <div className="history-list run-log-list">{entries.map(({ log }) => <button key={log.id} type="button"
     className="history-card panel" aria-haspopup="dialog" onClick={() => onOpen(log.id)}>
     <span className="meal-icon"><Icon name="check" size={20} /></span>
-    <span><strong>{runName(log)}</strong><small>{daily ? 'Corsa completata' : dateLabel(log.date)} · {distance.format(log.actual.distanceKm)} km · {formatRunClock(log.actual.totalSeconds)}</small></span>
+    <span>
+      <strong>{runName(log)}</strong>
+      {!daily && <small><time dateTime={log.date}>{dateLabel(log.date)}</time></small>}
+      <small>{daily && 'Corsa completata · '}{distance.format(log.actual.distanceKm)} km · {formatRunClock(log.actual.totalSeconds)}
+        {!daily && ` · ${formatRunClock(runMetrics(log.actual).paceSeconds)}/km`}
+      </small>
+    </span>
     <Icon name="chevron" size={20} />
   </button>)}</div>
 }

@@ -40,9 +40,16 @@
 .run-log-list { margin-bottom: var(--space-3); }
 .run-log-list .history-card { width: 100%; }
 .run-log-list .history-card span { min-width: 0; overflow-wrap: anywhere; }
-.run-log-form fieldset { min-width: 0; border: 0; padding: 0; margin: var(--space-4) 0 0; }
+.run-log-form > fieldset { margin-top: var(--space-4); }
 .run-log-form legend { font-weight: var(--weight-semibold); }
 .run-log-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.run-log-required { grid-template-columns: minmax(0, 1fr); margin-top: var(--space-2); }
+.run-log-duration { grid-column: 1 / -1; }
+.run-log-duration legend { margin-bottom: var(--space-1); font-size: var(--text-md); }
+.run-log-duration-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.run-log-duration-fields .routine-field { gap: var(--space-1); font-size: var(--text-sm); color: var(--color-text-muted); }
+.run-log-duration-fields input { min-width: 0; width: 100%; }
+.run-log-duration > .running-error { display: block; margin-top: var(--space-1); }
 .run-log-fields select { width: 100%; min-width: 0; padding: var(--space-2); min-height: var(--touch); }
 .run-log-note-field { grid-column: 1 / -1; }
 .run-log-note-field textarea { margin: 0; }

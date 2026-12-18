@@ -1588,9 +1588,15 @@ main { max-width: var(--content-width); margin: 0 auto; padding-top: var(--space
 .rest-day-options summary small { color: var(--color-text-muted); font-size: var(--text-sm); font-weight: 400; }
 .rest-day-options summary > svg { flex-shrink: 0; color: var(--color-text-muted); }
 .rest-day-options details[open] > summary > svg:last-child, .rest-day-options[open] > summary > svg { transform: rotate(180deg); }
+.rest-day-options.is-running-day { margin-top: 0; }
+.rest-day-options.is-running-day:not([open]) { border-color: transparent; background: transparent; }
+.rest-day-options.is-running-day:not([open]) > summary { width: fit-content; padding: 0 var(--space-1); color: var(--color-primary); }
+.rest-day-options.is-running-day > summary > svg:first-child { color: var(--color-primary); }
 .rest-day-actions { padding: 0 var(--space-4) var(--space-2); }
 .rest-day-actions > * { border-top: 1px solid var(--color-border); }
 .rest-day-actions .free-workout-choice { margin: 0; padding: var(--space-4) 0; border-right: 0; border-bottom: 0; border-left: 0; border-radius: 0; }
+.rest-day-actions > .day-swap-controls { margin: 0; padding-block: var(--space-3); }
+.rest-day-actions .day-swap-open { width: 100%; white-space: normal; }
 .rest-day-sessions > summary { padding: var(--space-4) 0; }
 .rest-day-session-list { display: grid; padding-bottom: var(--space-2); }
 .rest-day-session-list button { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--touch); padding: var(--space-3); border-radius: var(--radius-sm); text-align: left; }

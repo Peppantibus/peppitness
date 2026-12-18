@@ -58,6 +58,7 @@ export const runDurations = [
   { field: 'walkSeconds', label: 'Tempo di cammino' },
   { field: 'longestSeconds', label: 'Tratto continuo più lungo' },
 ] as const
+export type RunDurationField = 'totalSeconds' | (typeof runDurations)[number]['field']
 export const runNumbers = [
   { field: 'averageBpm', label: 'FC media (BPM)', max: 300 },
   { field: 'maxBpm', label: 'FC massima (BPM)', max: 300 },
@@ -72,11 +73,11 @@ function actualErrors(actual: Partial<RunActual>): RunErrors {
   if (!validDistance(distanceKm) || totalValid && !Number.isSafeInteger(Math.round(totalSeconds / distanceKm))) {
     errors.distanceKm = 'Inserisci una distanza positiva in km.'
   }
-  if (!totalValid) errors.totalSeconds = 'Inserisci una durata positiva in formato mm:ss oppure h:mm:ss.'
+  if (!totalValid) errors.totalSeconds = 'Inserisci una durata positiva.'
   for (const { field } of runDurations) {
     const value = actual[field]
     if (value === undefined) continue
-    if (!integer(value, 0, maxSeconds)) errors[field] = 'Usa il formato mm:ss oppure h:mm:ss.'
+    if (!integer(value, 0, maxSeconds)) errors[field] = 'Inserisci una durata valida.'
     else if (totalValid && value > totalSeconds) errors[field] = 'Il tempo supera la durata totale.'
   }
   if (totalValid && runSeconds !== undefined && walkSeconds !== undefined && !errors.runSeconds && !errors.walkSeconds
@@ -120,15 +121,18 @@ export function parseRunClock(input: string): number {
   return input.split(':').reduce((seconds, part) => seconds * 60 + Number(part), 0)
 }
 
-export function parseRunActual(input: (field: keyof RunActual) => string) {
+export function parseRunActual(input: (field: keyof RunActual) => string, readDuration: (field: RunDurationField) => number | undefined = field => {
+  const value = input(field).trim()
+  return value ? parseRunClock(value) : undefined
+}) {
   const distance = input('distanceKm').trim().replace(',', '.')
   const actual: RunActual = {
     distanceKm: /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(distance) ? Number(distance) : NaN,
-    totalSeconds: parseRunClock(input('totalSeconds').trim()),
+    totalSeconds: readDuration('totalSeconds') ?? NaN,
   }
   for (const { field } of runDurations) {
-    const value = input(field).trim()
-    if (value) actual[field] = parseRunClock(value)
+    const seconds = readDuration(field)
+    if (seconds !== undefined) actual[field] = seconds
   }
   for (const { field } of runNumbers) {
     const value = input(field).trim()
