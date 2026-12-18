@@ -309,8 +309,9 @@ export function App() {
   const runningWorkouts = running.state.program?.workouts
   const run = runningWorkouts?.find(workout => workout.date === date)
   const runDates = [...new Set(running.history.state.entries.map(({ log }) => log.date))]
+  const hasRun = Boolean(run) || runDates.includes(date)
   const workoutToday = section === 'scheda' && showDaily && <WorkoutToday configured={configured} plans={plans} workout={workout} diary={diary} schedule={schedule} date={date} today={today}
-    hasRun={Boolean(run) || runDates.includes(date)} onFollow={followProgram} workoutWeekdays={settings.state.saved?.workoutWeekdays} onStart={start} onStartFree={startFree} onDiscard={setDiscardingSessionId} timeZone={timeZone} />
+    hasRun={hasRun} onFollow={followProgram} workoutWeekdays={settings.state.saved?.workoutWeekdays} onStart={start} onStartFree={startFree} onDiscard={setDiscardingSessionId} timeZone={timeZone} />
 
   return <Layout userName={settings.state.saved?.displayName} section={isSettings ? null : section} hasTimer={Boolean(diary.state.restTimer)} focus={programWizard || mealWizard || isMorningEditor} session={isSession || Boolean(historySession)} subpage={subpage}
     status={syncIndicator} sidebarStatus={<SyncIndicator store={diary.store} state={diary.state} localOnly={!configured} additional={additionalSync} withLabel />}>
@@ -331,7 +332,7 @@ export function App() {
       {section === 'scheda' && <MorningRoutineCard state={morning.state} date={date} />}
       {section === 'scheda' && <RunningToday workout={run} state={running.state} store={running.store} date={date} today={today} history={running.history}
         managerOpen={runningManagerOpen} onCloseManager={() => setRunningManagerOpen(false)} />}
-      {section === 'scheda' && workout && !showCycleEnd && !schedule.cycleUpcoming && <DailyProgram date={date} workout={workout} options={dailyPrograms.options} onChooseProgram={planId => {
+      {section === 'scheda' && workout && !showCycleEnd && !schedule.cycleUpcoming && (!hasRun || schedule.day || dailyPrograms.options.length > 1) && <DailyProgram date={date} workout={workout} options={dailyPrograms.options} onChooseProgram={planId => {
         if (!dailyPrograms.options.some(option => option.workout.plan.id === planId)) return
         schedule.resetDay()
         plansStore?.chooseDailyWorkout({ date, planId })

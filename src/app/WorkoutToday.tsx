@@ -129,24 +129,36 @@ export function WorkoutToday({ configured, plans, workout, diary, schedule, date
     {!activeSession && <FreeWorkoutEntry date={date} onStart={onStartFree} disabled={diary.state.phase !== 'ready'} />}
   </>
 
-  if (!day && weekly && workout) return <>
-    {activeSession && <ActiveRestSession key={activeSession.id} title={activeSession.day.title} date={activeSession.date} onDiscard={() => onDiscard(activeSession.id)} />}
-    <section className="rest-day" aria-labelledby="rest-day-title">
-      <span className="rest-day-icon" aria-hidden="true"><Icon name={hasRun ? 'dumbbell' : 'moon'} size={24} /></span>
-      <div className="rest-day-copy"><span className="eyebrow">{weekdays[weekdayOfDate(date)]!.name}</span>
-      <h2 id="rest-day-title">{hasRun ? 'Nessuna seduta di forza prevista' : 'Giorno di riposo'}</h2>
-      {!hasRun && <p>Nessuna seduta prevista. Prenditi il tempo per recuperare.</p>}</div>
-      {!activeSession && swapProps && <WorkoutDaySwap key={`${workout.version.id}:${date}`} {...swapProps} />}
-    </section>
-    {scheduleStatus}
-      <details key={date} className="rest-day-options"><summary><span>Allenati senza cambiare programma<small>Allenamento libero o una seduta extra</small></span><Icon name="chevronDown" size={20} /></summary>
+  if (!day && (hasRun || weekly && workout)) {
+    const swap = !activeSession && swapProps && <WorkoutDaySwap key={`${swapProps.workout.version.id}:${date}`} {...swapProps} />
+    return <>
+      {activeSession && <ActiveRestSession key={activeSession.id} title={activeSession.day.title} date={activeSession.date} onDiscard={() => onDiscard(activeSession.id)} />}
+      {!hasRun && <section className="rest-day" aria-labelledby="rest-day-title">
+        <span className="rest-day-icon" aria-hidden="true"><Icon name="moon" size={24} /></span>
+        <div className="rest-day-copy"><span className="eyebrow">{weekdays[weekdayOfDate(date)]!.name}</span>
+          <h2 id="rest-day-title">Giorno di riposo</h2>
+          <p>Nessuna seduta prevista. Prenditi il tempo per recuperare.</p>
+        </div>
+        {swap}
+      </section>}
+      {scheduleStatus}
+      <details key={date} className={`rest-day-options${hasRun ? ' is-running-day' : ''}`}>
+        <summary>
+          {hasRun
+            ? <><Icon name="plus" size={20} /><span>Aggiungi allenamento</span></>
+            : <span>Allenati senza cambiare programma<small>Allenamento libero o una seduta extra</small></span>}
+          <Icon name="chevronDown" size={20} />
+        </summary>
         <div className="rest-day-actions">
-        {activeSession ? <p className="rest-active-hint">Puoi consultare le altre sedute. Per iniziare un altro allenamento, termina o annulla quello in corso.</p> : <FreeWorkoutEntry date={date} onStart={onStartFree} disabled={configured && diary.state.phase !== 'ready'} />}
-        <details className="rest-day-sessions"><summary><Icon name="dumbbell" size={20} /><span><strong>Usa una seduta del programma</strong><small>Solo per questa data, senza spostarla</small></span><Icon name="chevronDown" size={16} /></summary>
-        <div className="rest-day-session-list">{workoutDays.map(item => <button key={item.id} type="button" onClick={() => schedule.selectDay(item.id)}><span>{weekdays.find(weekday => weekday.code === item.label)?.name ?? item.label}<strong>{item.title}</strong></span><Icon name="chevron" size={16} /></button>)}</div>
-        </details>
-      </div></details>
-  </>
+          {activeSession ? <p className="rest-active-hint">Puoi consultare le altre sedute. Per iniziare un altro allenamento, termina o annulla quello in corso.</p> : <FreeWorkoutEntry date={date} onStart={onStartFree} disabled={configured && diary.state.phase !== 'ready'} />}
+          {workoutDays.length > 0 && <details className="rest-day-sessions"><summary><Icon name="dumbbell" size={20} /><span><strong>Usa una seduta del programma</strong><small>Solo per questa data, senza spostarla</small></span><Icon name="chevronDown" size={16} /></summary>
+            <div className="rest-day-session-list">{workoutDays.map(item => <button key={item.id} type="button" onClick={() => schedule.selectDay(item.id)}><span>{weekdays.find(weekday => weekday.code === item.label)?.name ?? item.label}<strong>{item.title}</strong></span><Icon name="chevron" size={16} /></button>)}</div>
+          </details>}
+          {hasRun && swap}
+        </div>
+      </details>
+    </>
+  }
 
   if (!day) return <section className="panel empty-state plan-empty">
     {followable.length ? <>
@@ -167,6 +179,6 @@ export function WorkoutToday({ configured, plans, workout, diary, schedule, date
       sessions={diary.state.view.sessions} onDay={schedule.selectDay} cycle={schedule.cycleSummary} progressHref={workout ? '#/scheda/progressi' : undefined}
       activeSession={activeSession} suggestedDayId={weekly ? schedule.planned?.id : workoutDays.length > 1 ? schedule.suggestion?.id : undefined} weekly={weekly}
       workoutWeekdays={weekly ? [] : workoutWeekdays} onStart={onStart} onStartFree={onStartFree} freeAvailable={!configured || diary.state.phase === 'ready'} onDiscard={activeSession ? () => onDiscard(activeSession.id) : undefined}
-      onCancelSelection={weekly && !schedule.planned ? schedule.resetDay : undefined} />
+      onCancelSelection={weekly && !schedule.planned ? schedule.resetDay : undefined} cancelSelectionLabel={hasRun ? 'Torna alla corsa' : undefined} />
   </>
 }

@@ -76,10 +76,11 @@ try {
     await pause(250)
   }
   let offline = false
+  const fetchCommands = []
   tab.fetchHandlers.push(params => {
     if (!params.request.url.startsWith(config.apiUrl + '/')) return false
     const { requestId } = params
-    void tab.send(offline ? 'Fetch.failRequest' : 'Fetch.continueRequest', offline ? { requestId, errorReason: 'InternetDisconnected' } : { requestId })
+    fetchCommands.push(tab.send(offline ? 'Fetch.failRequest' : 'Fetch.continueRequest', offline ? { requestId, errorReason: 'InternetDisconnected' } : { requestId }).catch(error => error))
     return true
   })
   await tab.send('Fetch.enable', { patterns: [{ urlPattern: config.apiUrl + '/*' }] })
@@ -100,13 +101,19 @@ try {
   await saved()
   assert.equal(await tab.evaluate('document.querySelector(".running-intervals strong").textContent'), '6 ripetute da 1 min')
   assert.equal(await tab.evaluate('document.querySelector(".running-intervals small").textContent'), '2 min di recupero tra le ripetute')
-  assert.equal(await tab.evaluate('document.querySelector(".rest-day h2").textContent'), 'Nessuna seduta di forza prevista')
-  assert.equal(await tab.evaluate('!!document.querySelector(".day-swap-open")'), true)
+  assert.equal(await tab.evaluate('!!document.querySelector(".rest-day, .workout-summary, .daily-program")'), false)
+  assert.equal(await tab.evaluate('document.querySelector(".rest-day-options > summary").textContent'), 'Aggiungi allenamento')
+  assert.equal(await tab.evaluate('document.querySelector(".rest-day-options").open'), false)
   await tab.click('.rest-day-options > summary')
   assert.equal(await tab.evaluate('!!document.querySelector(".rest-day-actions .free-workout-choice")'), true)
-  await tab.click('.rest-day-options > summary')
+  assert.equal(await tab.evaluate('!!document.querySelector(".rest-day-actions .day-swap-open")'), true)
+  await tab.click('.rest-day-sessions > summary')
+  await tab.click('.rest-day-session-list button')
+  await tab.until('document.querySelector(".workout-return-rest")?.textContent === "Torna alla corsa"')
+  await tab.click('.workout-return-rest')
+  await tab.until('!!document.querySelector(".rest-day-options:not([open])") && !document.querySelector(".workout-summary")')
   assert.equal(await tab.evaluate('document.querySelector(".week-day.selected").getAttribute("aria-label").includes("corsa prevista")'), true)
-  pass('Browser: fuso Roma su dispositivo Los Angeles, anteprima senza scritture, ripetute da 29 minuti e azioni forza/libera')
+  pass('Browser: fuso Roma su dispositivo Los Angeles, anteprima senza scritture, ripetute da 29 minuti e opzioni forza nel menu')
 
   await openManager()
   await tab.click('.running-manager .segmented button:last-child')
@@ -166,6 +173,7 @@ try {
   await tab.until('!!document.querySelector(".running-card")')
   assert.equal(await tab.evaluate('!!document.querySelector("dialog[open] .running-manager")'), false)
   await tab.send('Fetch.disable')
+  assert.deepEqual((await Promise.all(fetchCommands)).filter(result => result instanceof Error), [])
   assert.ok(tab.requests.every(url => !/^https?:/.test(url) || [server.origin, config.apiUrl].includes(new URL(url).origin)))
   assert.deepEqual(tab.errors.filter(message => !/ERR_INTERNET_DISCONNECTED|net::ERR_FAILED/.test(message)), [])
   pass('Dieta senza indicatori corsa, zero errori inattesi e nessuna richiesta remota')

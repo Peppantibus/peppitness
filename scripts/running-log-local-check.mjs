@@ -92,10 +92,11 @@ try {
     localStorage.setItem('peppitness:returning-device', '1');
   ` })
   let offline = false
+  const fetchCommands = []
   tab.fetchHandlers.push(params => {
     if (!params.request.url.startsWith(config.apiUrl + '/')) return false
     const { requestId } = params
-    void tab.send(offline ? 'Fetch.failRequest' : 'Fetch.continueRequest', offline ? { requestId, errorReason: 'InternetDisconnected' } : { requestId })
+    fetchCommands.push(tab.send(offline ? 'Fetch.failRequest' : 'Fetch.continueRequest', offline ? { requestId, errorReason: 'InternetDisconnected' } : { requestId }).catch(error => error))
     return true
   })
   await tab.send('Fetch.enable', { patterns: [{ urlPattern: config.apiUrl + '/*' }] })
@@ -135,8 +136,12 @@ try {
   assert.equal(await tab.evaluate('document.querySelector(".run-log-plan").textContent.includes("29 min") && [...document.querySelectorAll(".run-log-form input")].every(input => input.value === "")'), true)
   await tab.click(primary)
   await tab.until('document.activeElement.name === "distanceKm" && !!document.querySelector(".run-log-form [role=alert]")')
+  await setFields({ distanceKm: '3,24', 'totalSeconds-min': '31', 'totalSeconds-sec': '60' })
+  await tab.click(primary)
+  await tab.until('document.activeElement.name === "totalSeconds-sec" && document.activeElement.inputMode === "numeric"')
+  assert.match(await tab.evaluate('document.querySelector(".run-log-duration [role=alert]")?.textContent'), /0 a 59/)
   await tab.click('.run-log-optional > summary')
-  await setFields({ distanceKm: '3,24', totalSeconds: '31:27', runSeconds: '12:40', walkSeconds: '18:37', averageBpm: '150', maxBpm: '182' })
+  await setFields({ 'totalSeconds-sec': '27', 'runSeconds-min': '12', 'runSeconds-sec': '40', 'walkSeconds-min': '18', 'walkSeconds-sec': '37', averageBpm: '150', maxBpm: '182' })
   offline = true
   await tab.evaluate('const form = document.querySelector(".run-log-form"); form.requestSubmit(); form.requestSubmit()')
   await queue(1)
@@ -159,9 +164,11 @@ try {
 
   await route('/scheda/storico/corsa')
   await tab.until('!!document.querySelector(".run-log-list button")')
+  assert.match(await tab.evaluate('document.querySelector(".run-log-list button").textContent'), /3,24 km · 31:27 · 9:42\/km/)
   await tab.click('.run-log-list button')
   await pause(250)
   await tab.click('.run-log-dialog .program-actions button:first-child')
+  assert.deepEqual(await tab.evaluate('[...document.querySelectorAll(".run-log-duration input")].map(input => input.value)'), ['31', '27', '12', '40', '18', '37', '', ''])
   await setFields({ notes: 'Nota aggiunta offline', exertion: '6' })
   offline = true
   await tab.click(primary)
@@ -201,7 +208,7 @@ try {
   assert.equal(await tab.evaluate('document.body.innerText.includes("Nessuna corsa prevista")'), false)
   await tab.click('.running-free-action')
   await pause(250)
-  await setFields({ distanceKm: '1.05', totalSeconds: '1:00:02' })
+  await setFields({ distanceKm: '1.05', 'totalSeconds-min': '60', 'totalSeconds-sec': '02' })
   await tab.click(primary)
   await queue(0)
   const afterFree = (await readLogs(a.client)).data
@@ -260,6 +267,7 @@ try {
   assert.equal((await a.client.rpc('load_running_documents').throwOnError()).data.find(row => row.kind === 'program').document.title, next.title)
   assert.deepEqual((await b.client.from('running_logs').select('id').eq('owner_id', a.owner).throwOnError()).data, [])
   await tab.send('Fetch.disable')
+  assert.deepEqual((await Promise.all(fetchCommands)).filter(result => result instanceof Error), [])
   assert.ok(tab.requests.every(url => !/^https?:/.test(url) || [server.origin, config.apiUrl].includes(new URL(url).origin)))
   assert.deepEqual(tab.errors.filter(message => !/ERR_INTERNET_DISCONNECTED|net::ERR_FAILED/.test(message)), [])
   pass('Eliminazione con conferma e ricarica offline, piano conservato, isolamento e nessuna richiesta remota')
