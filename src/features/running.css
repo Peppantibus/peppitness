@@ -1,9 +1,7 @@
-.running-entry { width: 100%; margin-top: 0; text-align: left; }
 .running-card { margin-bottom: var(--space-3); overflow-wrap: anywhere; }
-.running-card-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); }
+.running-card-header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--space-3); }
 .running-card-header h2 { font-size: var(--text-xl); }
 .running-card-header .small { margin-top: var(--space-1); }
-.running-card-header > .icon-button { margin-right: calc(-1 * var(--space-2)); }
 .running-metrics, .running-phases { display: grid; gap: var(--space-2); margin: var(--space-4) 0 0; }
 .running-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr)); }
 .running-metrics > div { padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--color-sage); }
@@ -11,6 +9,8 @@
 .running-metrics dd, .running-phases dd { margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
 .running-phases { gap: 0; }
 .running-phases > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-3); border-top: 1px solid var(--color-border); padding-block: var(--space-2); }
+.running-phases > .running-intervals { display: block; margin-block: var(--space-1); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-md); background: var(--color-sage); }
+.running-intervals small { display: block; margin-top: var(--space-1); color: var(--color-text-muted); font-size: var(--text-sm); font-weight: normal; }
 .running-notes { border-top: 1px solid var(--color-border); padding-top: var(--space-3); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .running-notes p { color: var(--color-text-muted); white-space: pre-line; }
 .running-manager { overflow-wrap: anywhere; }
@@ -29,6 +29,9 @@
 .running-error { color: var(--danger-fg); }
 .running-free-action { margin-bottom: var(--space-3); white-space: normal; }
 .running-card-actions { margin-top: var(--space-4); }
+@media (max-width: 520px) {
+  .running-card-actions > .primary { width: 100%; }
+}
 .running-completed { display: flex; gap: var(--space-2); align-items: center; margin-top: var(--space-3); color: var(--success-fg); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 .run-log-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--space-2); margin: var(--space-3) 0; }
 .run-log-plan, .run-log-actual { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-surface-muted); }

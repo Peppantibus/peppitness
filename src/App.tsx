@@ -94,6 +94,7 @@ export function App() {
   const diary = useDiary()
   const morning = useMorningRoutine()
   const running = useRunning()
+  const [runningManagerOpen, setRunningManagerOpen] = useState(false)
   const [morningDirty, setMorningDirty] = useState(false)
   const configured = Boolean(plans.store)
   const view = diary.state.view
@@ -166,6 +167,7 @@ export function App() {
   // Pagine secondarie: intestazione propria (← e titolo); su mobile la barra superiore si nasconde.
   const subpage = isHistory || isProgress || isCycleReport || isSettings || isCatalog || isPrograms || isMealPlans || isImport || isMorning || Boolean(page.closingPlanId)
   const showDaily = validRoute && !subpage && !isSession && !historySession
+  if (runningManagerOpen && (!showDaily || section !== 'scheda')) setRunningManagerOpen(false)
   const programDocument = programs.state.document, mealDraft = plans.state.editor.draft
   const programWizard = isPrograms && !page.isProgramStarter && Boolean(programDocument) && editors.programMode === 'wizard'
     && (editors.programStep === 'done' || programs.state.revising || (fitsWizard(programDocument!) && programs.state.base?.version.status !== 'published'))
@@ -318,7 +320,8 @@ export function App() {
     {configured && (showDaily || isSession) && <SyncStatus store={diary.store} state={diary.state} />}
     {showDaily && <>
       <div className="day-header"><h1>{section === 'dieta' ? 'La tua dieta' : 'La tua scheda'}<span className="heading-dot">.</span></h1><SectionMenu section={section} full={configured} current={section === 'scheda' ? workout?.plan.name : menu.mealPlan?.name}
-        onShare={section === 'scheda' && workout ? () => setShareWorkout(workout) : undefined} /></div>
+        onShare={section === 'scheda' && workout ? () => setShareWorkout(workout) : undefined}
+        onManageRunning={section === 'scheda' ? () => setRunningManagerOpen(true) : undefined} /></div>
       {route === '/scheda' && shareWorkout && <Suspense fallback={<p role="status">Apertura della condivisione…</p>}>
         <ProgramShareDialog planId={shareWorkout.plan.id} versions={[shareWorkout.version]} onClose={() => setShareWorkout(null)} />
       </Suspense>}
@@ -326,7 +329,8 @@ export function App() {
       <DatePicker date={date} onChange={setDate} today={today} running={section === 'scheda' ? runningWorkouts?.map(workout => workout.date) : undefined} runningDone={section === 'scheda' ? runDates : undefined} planned={section === 'scheda' ? dailyPrograms.combinedTrainingDates ?? schedule.trainingDates : []} done={section === 'scheda' ? schedule.sessionDates : menu.mealDates} doneLabel={section === 'scheda' ? value => view.sessions.some(session => session.date === value && session.completedAt && session.kind !== 'free') ? 'seduta completata' : 'allenamento libero completato' : 'pasti registrati'} />
       <DateContext date={date} today={today} onToday={() => setDate(today)} />
       {section === 'scheda' && <MorningRoutineCard state={morning.state} date={date} />}
-      {section === 'scheda' && <RunningToday workout={run} state={running.state} store={running.store} date={date} today={today} history={running.history} />}
+      {section === 'scheda' && <RunningToday workout={run} state={running.state} store={running.store} date={date} today={today} history={running.history}
+        managerOpen={runningManagerOpen} onCloseManager={() => setRunningManagerOpen(false)} />}
       {section === 'scheda' && workout && !showCycleEnd && !schedule.cycleUpcoming && <DailyProgram date={date} workout={workout} options={dailyPrograms.options} onChooseProgram={planId => {
         if (!dailyPrograms.options.some(option => option.workout.plan.id === planId)) return
         schedule.resetDay()

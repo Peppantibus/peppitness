@@ -24,8 +24,16 @@ export function RunningDetails({ workout, zones }: { workout: RunningWorkout; zo
     </dl>
     <dl className="running-phases">
       <div><dt>Riscaldamento</dt><dd>{runningDuration(workout.warmupSeconds)}</dd></div>
-      <div><dt>{effort.kind === 'continuous' ? 'Corsa continua' : 'Intervalli'}</dt><dd>{effort.kind === 'continuous' ? runningDuration(effort.runSeconds) : `${effort.repetitions} × ${runningDuration(effort.runSeconds)}`}</dd></div>
-      <div><dt>Recuperi</dt><dd>{timing.recoveries && effort.kind === 'intervals' ? `${timing.recoveries} × ${runningDuration(effort.recoverySeconds)}` : 'Nessuno'}</dd></div>
+      {effort.kind === 'intervals' ? <div className="running-intervals">
+        <dt className="sr-only">Corsa a intervalli</dt>
+        <dd>
+          <strong>{effort.repetitions} {effort.repetitions === 1 ? 'ripetuta' : 'ripetute'} da {runningDuration(effort.runSeconds)}</strong>
+          {timing.recoveries > 0 && <small>{effort.recoverySeconds > 0 ? `${runningDuration(effort.recoverySeconds)} di recupero tra le ripetute` : 'Senza recupero tra le ripetute'}</small>}
+        </dd>
+      </div> : <>
+        <div><dt>Corsa continua</dt><dd>{runningDuration(effort.runSeconds)}</dd></div>
+        <div><dt>Recuperi</dt><dd>Nessuno</dd></div>
+      </>}
       <div><dt>Defaticamento</dt><dd>{runningDuration(workout.cooldownSeconds)}</dd></div>
     </dl>
     {workout.notes.trim() && <div className="running-notes"><strong>Indicazioni</strong><p>{workout.notes}</p></div>}
