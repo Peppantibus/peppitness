@@ -53,9 +53,9 @@ Il piano Free di Supabase non include backup, quindi li fa una [GitHub Action](.
 
 ## Sviluppo
 
-Per provare la corsa, apri **Scheda → Corsa** e seleziona il [JSON dimostrativo](examples/running-program.json). Conferma l’anteprima e seleziona una delle date del file nel calendario. Nello stesso pannello, **Zone cardiache** consente di impostare i cinque intervalli BPM personali. Puoi cambiare le date nel JSON prima di importarlo. Le durate del file sono in secondi, le distanze in chilometri e l’attivazione sostituisce il programma di corsa precedente.
+Per provare la corsa, apri **Scheda → Gestisci la scheda → Corsa** e seleziona il [JSON dimostrativo](examples/running-program.json). Conferma l’anteprima e seleziona una delle date del file nel calendario. Nello stesso pannello, **Zone cardiache** consente di impostare i cinque intervalli BPM personali. Puoi cambiare le date nel JSON prima di importarlo. Le durate del file sono in secondi, le distanze in chilometri e l’attivazione sostituisce il programma di corsa precedente.
 
-Per trascrivere una corsa di oggi o del passato, usa **Registra corsa** nella seduta o **Registra corsa libera** nel menu Corsa. Basta inserire distanza e durata totale. In **Scheda → Storico → Corsa** puoi rileggere, correggere ed eliminare i risultati. Il confronto usa la prescrizione e le zone del giorno registrate al momento del salvataggio. I programmi già salvati prima della fase 2 ricevono il loro identificatore stabile alla prima sincronizzazione.
+Per trascrivere una corsa di oggi o del passato, usa **Registra corsa svolta** nella seduta. Nei giorni senza una seduta in programma trovi **Registra corsa libera** nella Scheda. Nei giorni con una seduta prevista la stessa azione è disponibile in **Gestisci la scheda → Corsa**. Basta inserire distanza e durata totale. In **Scheda → Storico → Corsa** puoi rileggere, correggere ed eliminare i risultati. Il confronto usa la prescrizione e le zone del giorno registrate al momento del salvataggio. I programmi già salvati prima della fase 2 ricevono il loro identificatore stabile alla prima sincronizzazione.
 
 ```bash
 npm ci

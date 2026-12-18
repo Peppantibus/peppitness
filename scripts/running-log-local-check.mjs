@@ -118,6 +118,13 @@ try {
   }
   const primary = '.run-log-form button[type=submit]'
   const openForm = async () => { await tab.click('.running-card-actions button'); await tab.until('!!document.querySelector(".run-log-dialog")'); await pause(250) }
+  const openManager = async () => {
+    await tab.click('.section-menu-button')
+    await pause(250)
+    await tab.click('.section-menu button[aria-haspopup="dialog"]')
+    await tab.until('!!document.querySelector("dialog[open] .running-manager")')
+    await pause(250)
+  }
   await tab.viewport(390, 844, true)
   await tab.navigate(server.origin + '/#/scheda', '!!document.querySelector(".date-panel input")')
   await tab.until(`JSON.parse(localStorage.getItem(${key}))?.timeZone?.zone === "${timeZone}"`)
@@ -177,7 +184,7 @@ try {
   await setDate(monday)
   await tab.until('document.querySelector(".running-card h2")?.textContent === "Nuova seduta"')
   assert.match(await tab.evaluate('document.querySelector(".running-card").textContent'), /135–145 BPM/)
-  assert.equal(await tab.evaluate('document.querySelector(".running-card-actions button").textContent'), 'Registra corsa')
+  assert.equal(await tab.evaluate('document.querySelector(".running-card-actions button").textContent'), 'Registra corsa svolta')
   await tab.click('.run-log-list button')
   await pause(250)
   await tab.click('.run-log-dialog .run-log-optional summary')
@@ -185,9 +192,13 @@ try {
   await tab.key('Escape', 'Escape', 27)
   pass('Cambio programma e zone: il nuovo piano resta da svolgere, lo storico conserva prescrizione e BPM originali')
 
-  // Registrazione libera con soli due campi nello stesso giorno di corsa e forza.
-  await tab.click('.running-card-header .icon-button')
-  await pause(250)
+  await openManager()
+  assert.equal(await tab.evaluate('document.querySelector(".running-free-action").textContent'), 'Registra corsa libera')
+  await tab.key('Escape', 'Escape', 27)
+  await tab.until('document.activeElement.matches(".section-menu-button")')
+  await setDate(today)
+  await tab.until('!!document.querySelector(".running-free-action") && !document.querySelector(".running-card")')
+  assert.equal(await tab.evaluate('document.body.innerText.includes("Nessuna corsa prevista")'), false)
   await tab.click('.running-free-action')
   await pause(250)
   await setFields({ distanceKm: '1.05', totalSeconds: '1:00:02' })
@@ -197,15 +208,18 @@ try {
   const freeLog = afterFree.find(row => row.id.startsWith('free:'))
   assert.deepEqual(freeLog?.payload.actual, { distanceKm: 1.05, totalSeconds: 3602 })
   assert.equal(freeLog.payload.plan, null)
+  assert.equal(freeLog.date, today)
   assert.equal(afterFree.length, 2)
   assert.match(await tab.evaluate('document.querySelector(".run-log-list").textContent'), /Corsa liberaCorsa completata/)
   await setDate(future)
   await tab.until('document.querySelector(".running-card h2")?.textContent === "Fondo facile"')
   assert.equal(await tab.evaluate('!!document.querySelector(".running-card-actions button")'), false)
-  await tab.click('.running-card-header .icon-button')
+  await openManager()
   assert.equal(await tab.evaluate('!!document.querySelector(".running-free-action")'), false)
   await tab.key('Escape', 'Escape', 27)
-  pass('Corsa libera con due soli valori, convivenza con la programmata e sola consultazione futura')
+  await setDate(shiftDate(future, 1))
+  assert.equal(await tab.evaluate('!!document.querySelector(".running-card, .running-free-action")'), false)
+  pass('Corsa libera con due soli valori dalla Scheda senza card vuota, accesso nei giorni programmati e sola consultazione futura')
 
   await setDate(monday)
   for (const width of [320, 390, 1440]) {
@@ -245,6 +259,7 @@ try {
   assert.equal((await readLogs(a.client)).data.find(row => row.id === plannedId).payload, null)
   assert.equal((await a.client.rpc('load_running_documents').throwOnError()).data.find(row => row.kind === 'program').document.title, next.title)
   assert.deepEqual((await b.client.from('running_logs').select('id').eq('owner_id', a.owner).throwOnError()).data, [])
+  await tab.send('Fetch.disable')
   assert.ok(tab.requests.every(url => !/^https?:/.test(url) || [server.origin, config.apiUrl].includes(new URL(url).origin)))
   assert.deepEqual(tab.errors.filter(message => !/ERR_INTERNET_DISCONNECTED|net::ERR_FAILED/.test(message)), [])
   pass('Eliminazione con conferma e ricarica offline, piano conservato, isolamento e nessuna richiesta remota')

@@ -68,6 +68,13 @@ try {
   })()` })
   const key = JSON.stringify(`peppitness:running:v1:${a.owner}`)
   const saved = () => tab.until(`JSON.parse(localStorage.getItem(${key}))?.known && JSON.parse(localStorage.getItem(${key})).queue.length === 0`)
+  const openManager = async () => {
+    await tab.click('.section-menu-button')
+    await pause(250)
+    await tab.click('.section-menu button[aria-haspopup="dialog"]')
+    await tab.until('!!document.querySelector("dialog[open] .running-manager")')
+    await pause(250)
+  }
   let offline = false
   tab.fetchHandlers.push(params => {
     if (!params.request.url.startsWith(config.apiUrl + '/')) return false
@@ -77,10 +84,10 @@ try {
   })
   await tab.send('Fetch.enable', { patterns: [{ urlPattern: config.apiUrl + '/*' }] })
   await tab.viewport(390, 844, true)
-  await tab.navigate(server.origin + '/#/scheda', '!!document.querySelector(".running-entry")')
+  await tab.navigate(server.origin + '/#/scheda', '!!document.querySelector(".running-free-action")')
   await saved()
   assert.equal(await tab.evaluate('document.querySelector(".date-panel input").value'), tuesday)
-  await tab.click('.running-entry')
+  await openManager()
   await tab.setFiles('.running-file', [invalidPath])
   await tab.until('document.querySelector(".running-error")?.textContent.includes("più volte")')
   await tab.setFiles('.running-file', [path])
@@ -91,6 +98,8 @@ try {
   await tab.click('.running-manager .button.primary')
   await tab.until('document.querySelector(".running-card h2")?.textContent === "Sei ripetute brevi"')
   await saved()
+  assert.equal(await tab.evaluate('document.querySelector(".running-intervals strong").textContent'), '6 ripetute da 1 min')
+  assert.equal(await tab.evaluate('document.querySelector(".running-intervals small").textContent'), '2 min di recupero tra le ripetute')
   assert.equal(await tab.evaluate('document.querySelector(".rest-day h2").textContent'), 'Nessuna seduta di forza prevista')
   assert.equal(await tab.evaluate('!!document.querySelector(".day-swap-open")'), true)
   await tab.click('.rest-day-options > summary')
@@ -99,7 +108,7 @@ try {
   assert.equal(await tab.evaluate('document.querySelector(".week-day.selected").getAttribute("aria-label").includes("corsa prevista")'), true)
   pass('Browser: fuso Roma su dispositivo Los Angeles, anteprima senza scritture, ripetute da 29 minuti e azioni forza/libera')
 
-  await tab.click('.running-card .icon-button')
+  await openManager()
   await tab.click('.running-manager .segmented button:last-child')
   for (let zone = 1; zone <= 5; zone++) {
     for (const [field, value] of [['min', 70 + zone * 20], ['max', 89 + zone * 20]]) {
@@ -129,6 +138,8 @@ try {
   assert.equal(await tab.evaluate('document.querySelector(".morning-entry").nextElementSibling.matches(".running-card")'), true)
   pass('Browser: cambio data, zero recuperi, corsa e forza insieme con indicatori accessibili')
 
+  await tab.click('.week-day:nth-child(2)')
+  await tab.until('!!document.querySelector(".running-card .running-intervals")')
   for (const width of [320, 390, 1440]) {
     for (const theme of ['light', 'dark']) {
       await tab.viewport(width, 940, width < 721)
@@ -136,20 +147,25 @@ try {
       await pause(250)
       assert.equal(await tab.evaluate('document.documentElement.scrollWidth <= innerWidth'), true)
       await tab.screenshot(resolve(directory, `card-${width}-${theme}.png`))
-      await tab.click('.running-card .icon-button')
+      await openManager()
       await tab.setFiles('.running-file', [path])
       await tab.until('!!document.querySelector(".running-preview-list")')
       assert.equal(await tab.evaluate('document.querySelector("dialog[open]").scrollWidth <= document.querySelector("dialog[open]").clientWidth + 1'), true)
       await tab.screenshot(resolve(directory, `import-${width}-${theme}.png`))
       await tab.key('Escape', 'Escape', 27)
       await tab.until('!document.querySelector("dialog[open]")')
-      assert.equal(await tab.evaluate('document.activeElement.matches(".running-card .icon-button")'), true)
+      assert.equal(await tab.evaluate('document.activeElement.matches(".section-menu-button")'), true)
       pass(`Layout ${width} px ${theme} con card, anteprima, Escape e ripristino del focus`)
     }
   }
+  await openManager()
   await tab.evaluate('location.hash = "/dieta"')
   await tab.until('document.querySelector("h1")?.textContent.includes("La tua dieta")')
-  assert.equal(await tab.evaluate('!!document.querySelector(".running-card, .running-entry, .week-day-mark.is-running")'), false)
+  assert.equal(await tab.evaluate('!!document.querySelector(".running-card, .running-free-action, .week-day-mark.is-running")'), false)
+  await tab.evaluate('location.hash = "/scheda"')
+  await tab.until('!!document.querySelector(".running-card")')
+  assert.equal(await tab.evaluate('!!document.querySelector("dialog[open] .running-manager")'), false)
+  await tab.send('Fetch.disable')
   assert.ok(tab.requests.every(url => !/^https?:/.test(url) || [server.origin, config.apiUrl].includes(new URL(url).origin)))
   assert.deepEqual(tab.errors.filter(message => !/ERR_INTERNET_DISCONNECTED|net::ERR_FAILED/.test(message)), [])
   pass('Dieta senza indicatori corsa, zero errori inattesi e nessuna richiesta remota')
